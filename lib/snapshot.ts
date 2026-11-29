@@ -86,7 +86,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const quietFor = now.getTime() - Date.parse(lastEventAt)
   const [status, reason]: [Build['status'], string] =
     repo.exitCode !== null
-      ? ['stopped', `factory build exited ${repo.exitCode}; paused until the watcher restarts. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
+      ? ['stopped', `factory build exited ${repo.exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
         : quietFor >= QUIET_MS

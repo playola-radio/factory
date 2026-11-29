@@ -5,8 +5,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { loadWatchConfig, realWatchEffects, spawnTree, watch } from '../lib/watch.ts'
-import type { BuildHandle, RepoConfig, WatchEffects } from '../lib/watch.ts'
+import { COOLDOWN_MS, loadWatchConfig, realWatchEffects, spawnTree, watch } from '../lib/watch.ts'
+import type { BuildHandle, Paused, RepoConfig, WatchEffects } from '../lib/watch.ts'
 
 const anyGit = () => true
 
@@ -80,17 +80,23 @@ function runsUntilStoppedAsync(onResolved: () => void): BuildHandle {
   return { done, stop: () => setTimeout(() => { onResolved(); resolve(143) }, 5) }
 }
 
-// Drives `watch` for `passes` sleeps, then stops. `startBuild` is the fake under test.
-async function drive(opts: { repos: RepoConfig[]; startBuild: WatchEffects['startBuild']; passes: number; paused?: Map<string, number> }) {
+// Drives `watch` for `passes` sleeps, then stops. `startBuild` is the fake under test. A fake monotonic clock
+// starts at 0 and advances by `tickMs` on each poll sleep, so tests can make a pause's cooldown elapse (or not)
+// across passes. A build parked in a pass reads the clock after that pass's sleep, so `tickMs` is the gap seen
+// between a park and the next pass's skip check.
+async function drive(opts: { repos: RepoConfig[]; startBuild: WatchEffects['startBuild']; passes: number; paused?: Paused; tickMs?: number }) {
   let stopResolve!: () => void
   const stop = new Promise<void>((r) => { stopResolve = r })
   let passCount = 0
+  let clock = 0
   const logs: string[] = []
   const effects: WatchEffects = {
     startBuild: opts.startBuild,
     log: (message) => logs.push(message),
+    now: () => clock,
     sleep: (_ms: number, _signal: AbortSignal) => {
       passCount += 1
+      clock += opts.tickMs ?? 0
       if (passCount >= opts.passes) {
         stopResolve()
         return new Promise<void>(() => {})
@@ -123,10 +129,24 @@ test('does not restart a repo after a non-zero exit', async () => {
   assert.equal(starts.length, 1)
 })
 
-test('a paused repo is shared with its exit code, so the page can say it stopped', async () => {
-  const paused = new Map<string, number>()
+test('a paused repo is shared with its exit code and pause time, so the page can say it stopped', async () => {
+  const paused = new Map() as Paused
   await drive({ repos: [{ path: '/a', base: 'develop' }, { path: '/b', base: 'main' }], startBuild: (repo) => exits(repo.path === '/a' ? 2 : 0), passes: 2, paused })
-  assert.deepEqual([...paused], [['/a', 2]])
+  assert.deepEqual([...paused], [['/a', { code: 2, at: 0 }]])
+})
+
+test('keeps a repo parked while within the cooldown', async () => {
+  const paused = new Map() as Paused
+  const starts: string[] = []
+  await drive({ repos: [{ path: '/a', base: 'develop' }], startBuild: (repo) => { starts.push(repo.path); return exits(2) }, passes: 5, paused, tickMs: 60_000 })
+  assert.equal(starts.length, 1)
+})
+
+test('rebuilds a repo once the cooldown has elapsed', async () => {
+  const paused = new Map() as Paused
+  const starts: string[] = []
+  await drive({ repos: [{ path: '/a', base: 'develop' }], startBuild: (repo) => { starts.push(repo.path); return exits(2) }, passes: 4, paused, tickMs: COOLDOWN_MS + 1 })
+  assert.ok(starts.length >= 2, `expected a rebuild after cooldown, got ${starts.length} starts`)
 })
 
 test('leaves a running build alone across passes', async () => {
