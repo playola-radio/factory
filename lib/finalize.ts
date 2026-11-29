@@ -18,7 +18,7 @@ export async function finalizePlan(
   repo: string,
   design: Design,
   review: (planText: string) => Promise<Review>,
-  earlier: Finding[][] = [],
+  earlierRounds = 0,
 ): Promise<FinalizeReport> {
   const written = readPlanBody(repo, design)
   if (written === null) return { state: 'plan needs fixing', problems: [`${PLAN_FILE} is missing; write it, then finalize.`] }
@@ -37,10 +37,17 @@ export async function finalizePlan(
   if (designHash(repo, currentDesign) !== reviewedDesign || readPlanBody(repo, currentDesign) !== written) {
     throw new Error('The design or the plan changed while it was being reviewed; run "factory finalize" again.')
   }
-  const blocking = earlier.length < ROUNDS_BEFORE_ONLY_P1_BLOCKS ? ['P1', 'P2'] : ['P1']
+  const blocking = earlierRounds < ROUNDS_BEFORE_ONLY_P1_BLOCKS ? ['P1', 'P2'] : ['P1']
   if (findings.some((finding) => blocking.includes(finding.severity))) return { state: 'review found problems', findings }
   recordApprovedPlan(repo, design, plan)
   return { state: 'finished', remainingFindings: findings }
+}
+
+const FINDINGS_FILE = 'findings.json'
+
+export function saveReviewFindings(runDir: string, findings: Finding[]): void {
+  fs.mkdirSync(runDir, { recursive: true })
+  fs.writeFileSync(path.join(runDir, FINDINGS_FILE), JSON.stringify(findings))
 }
 
 export function earlierReviews(runsDir: string, repoName: string, designName: string): Finding[][] {
@@ -50,9 +57,9 @@ export function earlierReviews(runsDir: string, repoName: string, designName: st
     .readdirSync(runsDir)
     .filter((name) => name.startsWith(prefix) && /^\d{8}T\d{6}$/.test(name.slice(prefix.length)))
     .sort()
-    .map((name) => path.join(runsDir, name, 'traces', 'review.last-message.json'))
+    .map((name) => path.join(runsDir, name, FINDINGS_FILE))
     .filter((file) => fs.existsSync(file))
-    .map((file) => (JSON.parse(fs.readFileSync(file, 'utf8')) as Review).findings)
+    .map((file) => JSON.parse(fs.readFileSync(file, 'utf8')) as Finding[])
 }
 
 export function describeEarlierReviews(earlier: Finding[][]): string {

@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 
 import { DEFAULT_MODEL, NO_DELEGATION, OTHER_VENDOR, runAgent } from '../lib/agents.ts'
 import { readDesign } from '../lib/design.ts'
-import { describeEarlierReviews, earlierReviews, finalizePlan } from '../lib/finalize.ts'
+import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/build.ts'
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
@@ -79,8 +79,10 @@ async function finalize(repoArg: string, numberArg: string | undefined, options:
         runDir,
         step: 'review',
       }) as Promise<Review>,
-    earlier,
+    earlier.length,
   )
+  if (report.state === 'review found problems') saveReviewFindings(runDir, report.findings)
+  if (report.state === 'finished') saveReviewFindings(runDir, report.remainingFindings)
   return { ...report, design: design.name, reviewer, runDir }
 }
 
