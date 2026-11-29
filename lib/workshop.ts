@@ -187,13 +187,13 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     prepareWorktree(base, branch) {
       const worktree = path.join(worktreesDir, branch.replaceAll('/', '__'))
       if (fs.existsSync(worktree)) return worktree
-      git(repo, 'fetch', 'origin', base)
+      retryTransient(() => git(repo, 'fetch', 'origin', base))
       fs.mkdirSync(worktreesDir, { recursive: true })
       git(repo, 'worktree', 'add', '-b', branch, worktree, `origin/${base}`)
       return worktree
     },
     mergeBase(worktree, base) {
-      git(worktree, 'fetch', 'origin', base)
+      retryTransient(() => git(worktree, 'fetch', 'origin', base))
       try {
         git(worktree, 'merge', '--no-edit', `origin/${base}`)
         return 'merged'
