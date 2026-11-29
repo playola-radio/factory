@@ -128,6 +128,34 @@ function authorToken(): string {
 const asAuthor = (cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: authorToken() } })
 const gh = (...args: string[]) => execFileSync('gh', args, asAuthor(process.cwd())).trim()
 
+// A GitHub/git failure worth retrying: a transient server, network, or rate-limit blip, never a 4xx or a real
+// error. A one-off HTTP 504 on a read used to abort a whole build and park the repo (see the 2026-11-29 spec).
+const TRANSIENT = /HTTP 50[234]\b|\btimed? ?out\b|could not resolve host|connection (?:reset|refused)|rate limit|submitted too quickly/i
+export function isTransient(error: unknown): boolean {
+  const text = `${String((error as { stderr?: unknown })?.stderr ?? '')} ${String((error as Error)?.message ?? '')}`
+  return TRANSIENT.test(text)
+}
+
+// Synchronous sleep, so retry fits the synchronous `gh`/`git` call sites without rippling async through them.
+const sleepSync = (ms: number) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+
+// Run an IDEMPOTENT subprocess call, retrying only transient failures with backoff. Never wrap a mutation: on a
+// 504 the write may already have landed, so a retry could double-post. Mutations recover via the watcher cooldown.
+export function retryTransient<T>(run: () => T, opts: { attempts?: number; delayMs?: (attempt: number) => number } = {}): T {
+  const attempts = opts.attempts ?? 3
+  const delayMs = opts.delayMs ?? ((attempt) => 2000 * 2 ** (attempt - 1))
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return run()
+    } catch (error) {
+      if (attempt >= attempts || !isTransient(error)) throw error
+      sleepSync(delayMs(attempt))
+    }
+  }
+}
+
+const ghRead = (...args: string[]) => retryTransient(() => gh(...args))
+
 const STATE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
   state headRefOid mergeable
   reviews(last:100){nodes{id databaseId author{login} state body commit{oid}}}
@@ -139,7 +167,7 @@ const STATE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository
 // A factory-owned checkout of the base branch as GitHub has it, so picking the next design never depends on the owner's checkout.
 export function baseView(repo: string, worktreesDir: string, base: string): string {
   const view = path.join(worktreesDir, 'base')
-  git(repo, 'fetch', 'origin', base)
+  retryTransient(() => git(repo, 'fetch', 'origin', base))
   if (fs.existsSync(view)) git(view, 'checkout', '--detach', `origin/${base}`)
   else git(repo, 'worktree', 'add', '--detach', view, `origin/${base}`)
   return view
@@ -199,12 +227,12 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const options = asAuthor(worktree)
       const gh = (...args: string[]) => execFileSync('gh', args, options).trim()
       this.push(worktree, branch)
-      const existing = JSON.parse(gh('pr', 'list', '-R', repoId, '--head', branch, '--state', 'open', '--json', 'number,url'))[0] as PullRequest | undefined
+      const existing = JSON.parse(retryTransient(() => gh('pr', 'list', '-R', repoId, '--head', branch, '--state', 'open', '--json', 'number,url')))[0] as PullRequest | undefined
       const url = existing?.url ?? gh('pr', 'create', '-R', repoId, '--head', branch, '--base', base, '--title', title, '--body', body)
       return { number: Number(url.split('/').pop()), url }
     },
     mergedPullRequest(branch, base) {
-      const rows = JSON.parse(gh('pr', 'list', '-R', repoId, '--head', branch, '--base', base, '--state', 'merged', '--json', 'number,url,title')) as MergedPullRequest[]
+      const rows = JSON.parse(ghRead('pr', 'list', '-R', repoId, '--head', branch, '--base', base, '--state', 'merged', '--json', 'number,url,title')) as MergedPullRequest[]
       return rows[0] ?? null
     },
     evidenceStamp(worktree) {
@@ -225,7 +253,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
         const id = /issuecomment-(\d+)/.exec(url)?.[1]
         if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
-        return { url, body: gh('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
+        return { url, body: ghRead('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
       })
     },
     push(worktree, branch) {
@@ -233,7 +261,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     },
     pullRequestState(number) {
       const [owner, name] = repoId.split('/')
-      const pr = JSON.parse(gh('api', 'graphql', '-f', `query=${STATE_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`)).data.repository.pullRequest
+      const pr = JSON.parse(ghRead('api', 'graphql', '-f', `query=${STATE_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`)).data.repository.pullRequest
       const checks: { name?: string; context?: string; status?: string; conclusion?: string; state?: string }[] = pr.commits.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? []
       const pending = checks.some((check) => (check.status ?? 'COMPLETED') !== 'COMPLETED' || ['PENDING', 'EXPECTED'].includes(check.state ?? ''))
       const failedChecks = checks
