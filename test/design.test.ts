@@ -9,8 +9,11 @@ import { readDesign } from '../lib/design.ts'
 function repoWith(designText: string, screenshots = ['a--default.png']): string {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-design-'))
   const dir = path.join(repo, 'factory', 'ready', '001-example')
-  fs.mkdirSync(path.join(dir, 'screenshots'), { recursive: true })
-  for (const name of screenshots) fs.writeFileSync(path.join(dir, 'screenshots', name), '')
+  fs.mkdirSync(dir, { recursive: true })
+  if (screenshots.length > 0) {
+    fs.mkdirSync(path.join(dir, 'screenshots'))
+    for (const name of screenshots) fs.writeFileSync(path.join(dir, 'screenshots', name), '')
+  }
   fs.writeFileSync(path.join(dir, 'Design.md'), designText)
   fs.writeFileSync(path.join(dir, 'ApiContract.md'), '# contract')
   return repo

@@ -138,7 +138,7 @@ Any later edit to the design or the plan undoes the finish; run finalize again. 
 
 ## 10. Ship
 
-When the owner approves the folder: commit it with the canvas file and open one PR to the base branch, titled `design: <plain English>`, through the normal PR flow. The factory builds from the folder once that PR is merged.
+When the owner approves the folder: commit it (with the canvas file when a screen changed) and open one PR to the base branch, titled `design: <plain English>`, through the normal PR flow. The factory builds from the folder once that PR is merged.
 
 ## Rules
 
