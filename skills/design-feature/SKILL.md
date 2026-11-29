@@ -18,7 +18,7 @@ factory/ready/<NNN>-<kebab-name>/
 
 No application code is written here. The folder is the truth: every decision made in chat is written into it before moving on.
 
-`factory status <repo>` names anything wrong with a folder's shape or plan; run it whenever unsure. If `factory` is not on the PATH, use `node ~/playola/playola-skills/factory/bin/factory.ts`.
+`factory status <repo>` names anything wrong with a folder's shape or plan; run it whenever unsure. If `factory` is not on the PATH, run `./install.sh` in `~/playola/factory`, then run `export PATH="$HOME/.local/bin:$PATH"` in the shell where you will use `factory`.
 
 If the folder already exists and only lacks a finished plan, go to step 8.
 
@@ -124,7 +124,7 @@ Titles start with `feature:`, `bugfix:` or `chore:` and use no code names. Every
 When the owner is happy with the plan, run this and wait for it; the review takes several minutes:
 
 ```bash
-factory finalize "$(git rev-parse --show-toplevel)" <NNN> --author <claude|codex, whichever you are>
+factory finalize "$(git rev-parse --show-toplevel)" <NNN> --author <claude|outside: claude if you are Claude, otherwise outside>
 ```
 
 It checks the file's shape for free, has the other vendor review the plan against the design and the code, and marks the plan finished.
