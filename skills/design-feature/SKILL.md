@@ -129,7 +129,7 @@ factory finalize "$(git rev-parse --show-toplevel)" <NNN> --author <claude|outsi
 
 It checks the file's shape for free, has the other vendor review the plan against the design and the code, and marks the plan finished.
 
-- **Exit 0, `finished`:** done. Confirm `factory status` shows `"buildable": true`.
+- **Exit 0, `finished`:** confirm `factory status` shows `"buildable": true`. Show the owner every `remainingFindings` entry with your view of it. From the third review on, only a `P1` blocks, so a `P2` there is the owner's call: fix it and run again, or ship and name it in the design PR.
 - **Exit 2, `plan needs fixing`:** a shape problem; fix the file and run it again.
 - **Exit 2, `review found problems`:** show the owner every finding with your view of whether it is right. Fix the plan, or the design when the gap is there, then run it again. A finding you believe is wrong is the owner's call, not yours.
 - **Exit 1:** it broke; show the owner the error.

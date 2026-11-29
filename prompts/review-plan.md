@@ -19,9 +19,17 @@ Severity:
 
 - `P1`: the plan would build the wrong thing, or cannot be built as written.
 - `P2`: a gap or error an implementer would hit and have to resolve by guessing.
-- `P3`: minor; the plan is safe to build without fixing it.
+- `P3`: minor; the plan is safe to build without fixing it. A missing or weak test is `P3` unless the gap hides a `P1` or `P2` problem the plan would otherwise ship.
+
+Report every problem you find in this one pass; there may be no later review. Do not raise a finding from an earlier round again unless the plan below still has that problem.
 
 For each finding give `where` (PR number and step, or design file), `problem`, and the `fix`. Report only what you verified in the design or the code. An empty list is a claim that the plan is right; make it only if it is true.
+
+## Findings from earlier rounds
+
+The plan has been revised since each of these.
+
+{{earlier_findings}}
 
 ## The plan
 
