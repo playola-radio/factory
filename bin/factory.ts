@@ -13,6 +13,7 @@ import { buildDesign } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
 import { realSyncEffects, syncLoop } from '../lib/sync.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
+import type { Paused } from '../lib/watch.ts'
 import { baseView, realWorkshop } from '../lib/workshop.ts'
 import { designValues, renderPrompt } from '../lib/prompts.ts'
 import { designStatuses } from '../lib/readiness.ts'
@@ -149,7 +150,7 @@ async function main() {
       process.once('SIGINT', onSignal)
     })
     const effects = realWatchEffects(import.meta.filename)
-    const paused = new Map<string, number>()
+    const paused: Paused = new Map()
     const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log)
     await Promise.all([
       watch(config, effects, stop, paused),

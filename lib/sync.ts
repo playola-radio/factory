@@ -7,7 +7,7 @@ import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
-import type { RepoConfig } from './watch.ts'
+import type { Paused, RepoConfig } from './watch.ts'
 
 // Pushes the factory's state to marge (POST /v1/factory/sync, contract in marge-web's
 // factory/done/002-factory-overview/ApiContract.md): on every change, and once a minute when nothing changed.
@@ -172,7 +172,7 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
 }
 
 // The real world for the sender: the factory's store and log, the watched repos and the network.
-export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: ReadonlyMap<string, number>, sleep: SyncEffects['sleep'], log: SyncEffects['log']): SyncEffects {
+export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log']): SyncEffects {
   const events = path.join(home, 'events.jsonl')
   return {
     store,
@@ -184,7 +184,7 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
         return {
           claim,
           report: (number) => store.prReport(id, number),
-          exitCode: paused.get(repo.path) ?? null,
+          exitCode: paused.get(repo.path)?.code ?? null,
           counts: countDesigns(path.join(home, 'worktrees', id.replaceAll('/', '__'), 'base'), claim?.design),
         }
       }),
