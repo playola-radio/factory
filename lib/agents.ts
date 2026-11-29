@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Vendor } from './types.ts'
 
-const STAGE_TIMEOUT_MS = 30 * 60 * 1000
+const STAGE_TIMEOUT_MS = 60 * 60 * 1000
 // deploy/auto-update.sh takes a run whose trace files stop changing for two minutes as idle, and outside-voice
 // writes nothing until it ends, so a running agent touches its trace file this often.
 const TRACE_HEARTBEAT_MS = 30 * 1000
