@@ -46,7 +46,7 @@ export function readRepoConfig(checkout: string): RepoConfig {
   const unknown = Object.keys(config).find((key) => !KEYS.includes(key))
   if (unknown !== undefined) throw invalid(`unknown key ${JSON.stringify(unknown)}`)
   const { approver = 'briankeane', reviewBot = 'greptile' } = config as { approver?: unknown; reviewBot?: unknown }
-  if (typeof approver !== 'string' || approver.trim() === '') throw invalid(`"approver" cannot be ${JSON.stringify(approver)}`)
+  if (typeof approver !== 'string' || !/^\S+$/.test(approver)) throw invalid(`"approver" cannot be ${JSON.stringify(approver)}`)
   if (reviewBot !== 'greptile' && reviewBot !== null) throw invalid(`"reviewBot" cannot be ${JSON.stringify(reviewBot)}`)
   return { approver, reviewBot: reviewBot && REVIEW_BOTS[reviewBot] }
 }

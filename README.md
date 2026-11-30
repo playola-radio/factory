@@ -50,7 +50,7 @@ A repo can say who approves its pull requests and which review bot it uses in an
 
 | Key | Value | When left out | Meaning |
 |---|---|---|---|
-| `approver` | a GitHub login, written exactly as GitHub shows it | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
+| `approver` | a GitHub login, with no spaces | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
 | `reviewBot` | `"greptile"` or `null` | `"greptile"` | The review bot: its failed checks are not counted, and it is asked to review again when a fix is pushed and its score was below 4 out of 5. `null` means the repo has no review bot: every failed check counts and no bot is asked to review again. |
 | `afterPush` | anything | | Ignored. |
 

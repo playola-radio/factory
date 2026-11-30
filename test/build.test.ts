@@ -263,7 +263,7 @@ const by = (login: string) => ({ author: { login } })
 const SOMEONE: RepoConfig = { ...DEFAULT_CONFIG, approver: 'someone' }
 const NO_BOT: RepoConfig = { ...DEFAULT_CONFIG, reviewBot: null }
 
-for (const [config, login, approved] of [[SOMEONE, 'someone', true], [SOMEONE, 'briankeane', false], [DEFAULT_CONFIG, 'briankeane', true], [DEFAULT_CONFIG, 'someone', false]] as const) {
+for (const [config, login, approved] of [[SOMEONE, 'someone', true], [SOMEONE, 'SomeOne', true], [SOMEONE, 'briankeane', false], [DEFAULT_CONFIG, 'briankeane', true], [DEFAULT_CONFIG, 'someone', false]] as const) {
   test(`with approver ${config.approver}, an approval by ${login} ${approved ? 'approves' : 'does not approve'} the PR`, { concurrency: false }, () => {
     const review = { id: 'r', ...by(login), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
     assert.equal(stateOf({ reviews: { nodes: [review] } }, config).approved, approved)
@@ -274,13 +274,16 @@ test("the repo's approver's threads, comments and reviews are the owner's, and n
   const thread = (login: string) => ({ id: `thread by ${login}`, isResolved: false, path: 'a.ts', line: 1, comments: { nodes: [{ id: 'c', ...by(login), body: 'why?' }] } })
   const comment = (login: string) => ({ id: `comment by ${login}`, ...by(login), body: 'rename it' })
   const review = (login: string) => ({ id: `review by ${login}`, ...by(login), state: 'COMMENTED', body: 'see below', commit: { oid: 'abc' } })
-  const both = (make: (login: string) => object) => ({ nodes: [make('someone'), make('briankeane')] })
-  const { items } = stateOf({ reviewThreads: both(thread), comments: both(comment), reviews: both(review) }, SOMEONE)
+  const byEach = (make: (login: string) => object) => ({ nodes: [make('someone'), make('SomeOne'), make('briankeane')] })
+  const { items } = stateOf({ reviewThreads: byEach(thread), comments: byEach(comment), reviews: byEach(review) }, SOMEONE)
   assert.deepEqual(items.map((item) => [item.id, item.fromOwner]), [
     ['thread by someone', true],
+    ['thread by SomeOne', true],
     ['thread by briankeane', false],
     ['comment by someone', true],
+    ['comment by SomeOne', true],
     ['review by someone', true],
+    ['review by SomeOne', true],
   ])
 })
 

@@ -269,7 +269,9 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         .map((check) => check.name ?? check.context ?? 'a check')
         .filter((check) => !config.reviewBot?.isItsCheck(check))
       const login = (node: { author: { login: string } | null }) => node.author?.login ?? ''
-      const verdict = pr.reviews.nodes.filter((review: any) => login(review) === config.approver && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)).at(-1)
+      // GitHub logins are case-insensitive.
+      const byApprover = (node: Parameters<typeof login>[0]) => login(node).toLowerCase() === config.approver.toLowerCase()
+      const verdict = pr.reviews.nodes.filter((review: any) => byApprover(review) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)).at(-1)
       const bot = config.reviewBot
       const botComment = bot && pr.comments.nodes.filter((comment: any) => login(comment) === bot.login).at(-1)
       const threads: ReviewItem[] = pr.reviewThreads.nodes
@@ -278,12 +280,12 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
           id: thread.id,
           kind: 'thread',
           latest: thread.comments.nodes.at(-1).id,
-          fromOwner: thread.comments.nodes.some((comment: any) => login(comment) === config.approver),
+          fromOwner: thread.comments.nodes.some((comment: any) => byApprover(comment)),
           where: `${thread.path}${thread.line ? `:${thread.line}` : ''}`,
           text: thread.comments.nodes.map((comment: any) => `${login(comment)}: ${comment.body}`).join('\n\n'),
         }))
       const comments: ReviewItem[] = [...pr.comments.nodes, ...pr.reviews.nodes]
-        .filter((comment: any) => login(comment) === config.approver && comment.body.trim() !== '')
+        .filter((comment: any) => byApprover(comment) && comment.body.trim() !== '')
         .map((comment: any) => ({ id: comment.id, kind: 'comment', latest: comment.id, fromOwner: true, text: comment.body }))
       return {
         state: pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : 'open',

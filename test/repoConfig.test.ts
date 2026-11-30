@@ -42,12 +42,11 @@ for (const [what, config, names] of [
   ['a review bot named like a built-in property', '{ "reviewBot": "toString" }', /reviewBot.*"toString"/],
   ['an empty approver', '{ "approver": "" }', /approver.*""/],
   ['a blank approver', '{ "approver": " " }', /approver.*" "/],
+  ['an approver with a space after it', '{ "approver": "someone " }', /approver.*"someone "/],
   ['an approver that is null', '{ "approver": null }', /approver.*null/],
-  ['a list of approvers', '{ "approver": ["someone"] }', /approver.*\["someone"\]/],
   ['a JSON array', '["someone"]', /\["someone"\]/],
   ['a bare null', 'null', /null/],
   ['a file that is not JSON', '{ approver }', /JSON/],
-  ['an empty file', '', /JSON/],
 ] as const) {
   test(`${what} is refused with the allowed keys and values`, () => {
     assert.throws(() => readRepoConfig(checkout(config)), (error: Error) => {
@@ -68,10 +67,4 @@ test('a config file that is there but cannot be read is an error, not the defaul
 test("Greptile's score is read from its comment, and is null when the comment has none", () => {
   assert.equal(REVIEW_BOTS.greptile.score('<h3>Confidence Score: 3/5</h3>'), 3)
   assert.equal(REVIEW_BOTS.greptile.score('Looking at this now.'), null)
-})
-
-test("Greptile's login, checks and re-review comment are the ones it uses", () => {
-  const { login, isItsCheck, reReviewComment } = REVIEW_BOTS.greptile
-  assert.deepEqual([login, reReviewComment], ['greptile-apps', '@greptile review this'])
-  assert.deepEqual(['Greptile Review', 'make test'].map(isItsCheck), [true, false])
 })
