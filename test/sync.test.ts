@@ -76,12 +76,17 @@ test('a push carries the status list, the latest state, and the new history with
   assert.deepEqual(push.body.artifacts, [{ id: implemented.id, kind: 'pr_report', at: '2026-11-23T11:30:00.000Z', body }])
 })
 
-test('MARGE_API_URL changes where pushes go', async () => {
+test('FACTORY_REPORT_URL names where pushes go, whatever MARGE_API_URL says', async () => {
+  const { pushes } = await run({ env: { ...ENV, FACTORY_REPORT_URL: 'http://localhost:9090/', MARGE_API_URL: 'http://localhost:8080' } })
+  assert.equal(pushes[0].url, 'http://localhost:9090/v1/factory/sync')
+})
+
+test('with only MARGE_API_URL set pushes go there', async () => {
   const { pushes } = await run({ env: { ...ENV, MARGE_API_URL: 'http://localhost:8080/' } })
   assert.equal(pushes[0].url, 'http://localhost:8080/v1/factory/sync')
 })
 
-test('only history marge has not yet accepted is sent, and accepted reports are deleted', async () => {
+test('only history the report server has not yet accepted is sent, and accepted reports are deleted', async () => {
   const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
   record(store, 'pr implemented', REPORT)
   const { pushes } = await run({ store, seconds: 10, during: { 5: () => record(store, 'gate started') } })
@@ -144,10 +149,16 @@ test('with no token nothing is sent, the sender says so once and stops', async (
   assert.match(logs[0], /FACTORY_REPORT_TOKEN/)
 })
 
+test('an empty FACTORY_REPORT_URL turns reporting off, even with MARGE_API_URL set', async () => {
+  const { pushes, logs } = await run({ env: { ...ENV, FACTORY_REPORT_URL: '', MARGE_API_URL: 'http://localhost:8080' } })
+  assert.deepEqual(pushes, [])
+  assert.match(logs[0], /FACTORY_REPORT_URL is empty/)
+})
+
 test('an empty MARGE_API_URL turns reporting off', async () => {
   const { pushes, logs } = await run({ env: { ...ENV, MARGE_API_URL: '' } })
   assert.deepEqual(pushes, [])
-  assert.match(logs[0], /MARGE_API_URL/)
+  assert.match(logs[0], /MARGE_API_URL is empty/)
 })
 
 test('history written before ids existed gets the same ids on every push, and the run of its claim', async () => {

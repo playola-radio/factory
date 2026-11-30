@@ -32,13 +32,15 @@ const USAGE = `Usage:
                                   through the review gate (the outside model tries to break it and audits it for excess, the implementer
                                   fixes, three rounds at most), then push it and open its PR as marge-watson and stay with it: fix or answer what reviewers say, merge it once
                                   the owner approves, and go on to the next PR and then the next design (the last PR moves its design to factory/done;
-                                  --one-design stops once the current design is finished); --base is the branch its PRs go into (default develop)
+                                  --one-design stops once the current design is finished); --base is the branch its PRs go into, required unless a
+                                  build is in progress, which carries on with its own)
   factory abandon <repo-path>     give up the design in progress so the next build can start
   factory watch [--config <path>] keep a factory build running for every repo in the config (default
                                   $FACTORY_HOME/watch.json), building new designs unattended until stopped with
                                   SIGTERM; a repo whose build exits non-zero is left until the watcher restarts;
-                                  reports every change, and a heartbeat each minute, to marge's /factory page
-                                  (FACTORY_REPORT_TOKEN turns it on; MARGE_API_URL overrides the address)
+                                  reports every change, and a heartbeat each minute, to the report server
+                                  (FACTORY_REPORT_TOKEN turns it on; FACTORY_REPORT_URL is the server's address, with MARGE_API_URL
+                                  still accepted in its place)
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -123,7 +125,8 @@ async function main() {
       console.log(JSON.stringify(report, null, 2))
       return
     }
-    const base = values.base || world.store.claimFor(world.repoId)?.base || 'develop'
+    const base = values.base || world.store.claimFor(world.repoId)?.base
+    if (!base) throw new Error('Name the base branch: factory build <repo> --base <branch>. (factory watch passes it from watch.json.)')
     // Hold the build lock before baseView and everything after it: baseView writes the shared `base` worktree,
     // so two builds on the same repo must never reach it at once. acquireLock (above) takes build.pid atomically
     // and refuses to overwrite a lock a live build still holds, so a second build cannot run agents in the same
@@ -163,7 +166,7 @@ async function main() {
     const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log)
     await Promise.all([
       watch(config, effects, stop, paused),
-      syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to marge: ${error.message}`)),
+      syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to the report server: ${error.message}`)),
     ])
     return
   }

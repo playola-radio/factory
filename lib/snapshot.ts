@@ -4,8 +4,7 @@ import path from 'node:path'
 import { designStatuses } from './readiness.ts'
 import type { Claim, FactoryEvent, PrReport } from './store.ts'
 
-// What marge's /factory page shows, built from the factory's own state. The contract is marge-web's
-// factory/done/002-factory-overview/ApiContract.md.
+// What the report server shows, built from the factory's own state. The contract is docs/reporting.md.
 
 export type LoggedEvent = FactoryEvent & { id: string }
 

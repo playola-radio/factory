@@ -74,7 +74,7 @@ export const COOLDOWN_MS = 30 * 60 * 1000
 
 // The thin scheduler: keep a `factory build` running for each repo. A build that exits 0 is a clean poll and may
 // start again; one that exits non-zero pauses its repo until this process restarts. Nothing else is read.
-// `paused` is passed in so the marge sender can report which repos stopped; see the Paused type.
+// `paused` is passed in so the report server's sender can say which repos stopped; see the Paused type.
 export async function watch(config: WatchConfig, effects: WatchEffects, stop: Promise<void>, paused: Paused = new Map()): Promise<void> {
   let stopping = false
   // Aborted on shutdown so the pending poll sleep clears its timer at once, rather than keeping the process
@@ -128,7 +128,7 @@ export function realIsGitClone(repoPath: string): boolean {
 // Runs a command in its own process group (`detached`), so stop() can signal the whole tree — a `factory build`
 // launches `claude`/`outside-voice` as its own children and does not forward signals, so killing only the build's node
 // process would orphan the agent and let it keep editing the worktree while the next build resumes it.
-// The marge report token stays with the watcher; builds and the agents they run never need it.
+// The report server's token stays with the watcher; builds and the agents they run never need it.
 export function spawnTree(command: string, args: string[]): BuildHandle {
   const { FACTORY_REPORT_TOKEN: _, ...env } = process.env
   const child = spawn(command, args, { stdio: 'inherit', env, detached: true })

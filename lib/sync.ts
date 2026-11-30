@@ -9,8 +9,8 @@ import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
-// Pushes the factory's state to marge (POST /v1/factory/sync, contract in marge-web's
-// factory/done/002-factory-overview/ApiContract.md): on every change, and once a minute when nothing changed.
+// Pushes the factory's state to the report server (POST /v1/factory/sync, contract in docs/reporting.md): on every
+// change, and once a minute when nothing changed.
 
 const POLL_MS = 5_000
 const HEARTBEAT_MS = 60_000
@@ -66,7 +66,7 @@ function readLog(text: string, log: (message: string) => void, cursor: number): 
     const start = offset
     offset += Buffer.byteLength(line) + 1
     const skip = (why: string) => {
-      if (offset > cursor) log(`Not sending event log line at byte ${start} to marge: ${why}.`)
+      if (offset > cursor) log(`Not sending event log line at byte ${start} to the report server: ${why}.`)
       lines.push({ end: offset, event: null })
     }
     let parsed: Record<string, unknown>
@@ -101,11 +101,11 @@ function readArtifact(store: Store, event: LoggedEvent): Artifact | null {
   return body && { id, kind: 'pr_report', at: event.at, body }
 }
 
-// One push built from one full read of the state, carrying the oldest history marge has not accepted yet.
+// One push built from one full read of the state, carrying the oldest history the report server has not accepted yet.
 function nextPush(effects: SyncEffects) {
   const { store, log } = effects
   const text = store.eventLog()
-  // A log cut shorter than the cursor was replaced; send it from the start, since marge ignores ids it already has.
+  // A log cut shorter than the cursor was replaced; send it from the start, since the report server ignores ids it already has.
   const saved = store.syncCursor()
   const cursor = saved > Buffer.byteLength(text) ? 0 : saved
   const lines = readLog(text, log, cursor)
@@ -133,10 +133,10 @@ function nextPush(effects: SyncEffects) {
 }
 
 export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, stop: Promise<void>): Promise<void> {
-  const url = (env.MARGE_API_URL ?? DEFAULT_URL).replace(/\/+$/, '')
+  const url = (env.FACTORY_REPORT_URL ?? env.MARGE_API_URL ?? DEFAULT_URL).replace(/\/+$/, '')
   const token = env.FACTORY_REPORT_TOKEN?.trim()
-  if (!token) return effects.log('FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to marge.')
-  if (!url) return effects.log('MARGE_API_URL is empty, so the factory is not reporting to marge.')
+  if (!token) return effects.log('FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to a report server.')
+  if (!url) return effects.log(`${env.FACTORY_REPORT_URL !== undefined ? 'FACTORY_REPORT_URL' : 'MARGE_API_URL'} is empty, so the factory is not reporting to a report server.`)
 
   let stopping = false
   const waking = new AbortController()
@@ -156,7 +156,7 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
       if (now >= retryAt && (more || signature !== sentSignature || now >= heartbeatAt)) {
         const push = nextPush(effects)
         const status = await effects.post(`${url}/v1/factory/sync`, token, push.body)
-        if (status !== 204) throw new Error(`marge answered ${status}`)
+        if (status !== 204) throw new Error(`the report server answered ${status}`)
         effects.store.saveSyncCursor(push.end)
         for (const id of push.artifactIds) effects.store.forgetArtifact(id)
         sentSignature = signature
@@ -164,7 +164,7 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
         more = push.more
       }
     } catch (error) {
-      effects.log(`Could not report to marge; trying again in a minute: ${(error as Error).message}`)
+      effects.log(`Could not report to the report server; trying again in a minute: ${(error as Error).message}`)
       retryAt = now + RETRY_MS
     }
     await effects.sleep(POLL_MS, waking.signal)

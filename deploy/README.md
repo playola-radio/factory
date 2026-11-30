@@ -18,15 +18,19 @@ Then, on this machine (neither file is in the repo):
 
 1. `~/.factory/watch.json` — the repos to watch, e.g.
    ```json
-   { "pollSeconds": 300, "repos": [ { "path": "~/playola/playola", "base": "develop" } ] }
+   { "pollSeconds": 300, "repos": [ { "path": "~/code/my-app", "base": "main" } ] }
    ```
-2. `~/.factory/env` (optional) — extra environment the agents need (nvm Node, Homebrew Ruby, Java,
-   `ANDROID_HOME`, Maestro). `run-watch.sh` sources it before starting the watcher.
-3. `~/.factory/secrets.env` (optional) — `FACTORY_REPORT_TOKEN=<token>`, the same value as marge's
-   `FACTORY_REPORT_TOKEN`. With it, the watcher reports every change, and a heartbeat each minute, to marge's
-   `/factory` page; without it the watcher logs once that it is not reporting and builds as usual. Set
-   `MARGE_API_URL` in `env` to report somewhere other than `https://api.marge.playola.fm` (empty turns it off).
-   Builds and their agents never see the token. Failed reports are logged to `watch.log` and retried each minute.
+2. `~/.factory/env` (optional) — extra environment for the watcher and its builds; `run-watch.sh` sources it before
+   starting the watcher. launchd starts with a bare environment, so the watcher's `PATH` must hold the factory's own
+   tools (see the main README) and whatever each watched repo's builds need. Playola's, for example, sets nvm Node,
+   Homebrew Ruby, Java, `ANDROID_HOME` and Maestro. To report somewhere other than `https://api.marge.playola.fm`,
+   set `FACTORY_REPORT_URL` here to your report server's address (empty turns reporting off). `MARGE_API_URL` is
+   still read when `FACTORY_REPORT_URL` is unset.
+3. `~/.factory/secrets.env` (optional) — `FACTORY_REPORT_TOKEN=<token>`, the token your report server accepts. With
+   it, the watcher reports every change, and a heartbeat each minute, to the report server
+   ([the contract](../docs/reporting.md)); without it the watcher logs once that it is not reporting and builds as
+   usual. Builds and their agents never see the token. Failed reports are logged to `watch.log` and retried each
+   minute.
 
 `install-launchd.sh` and `uninstall-launchd.sh` are both safe to run again.
 

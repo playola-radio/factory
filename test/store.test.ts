@@ -49,7 +49,7 @@ test('an event recorded with a report keeps a copy of it, without the worktree p
   assert.deepEqual(store.artifact(event.id), withoutWorktree)
 })
 
-test('a report too big for marge is kept as a short stub instead', () => {
+test('a report too big for the report server is kept as a short stub instead', () => {
   const dir = home()
   const store = diskStore(dir)
   const huge = { ...REPORT, problems: ['x'.repeat(300 * 1024)] }
