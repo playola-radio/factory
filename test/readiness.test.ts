@@ -33,6 +33,13 @@ test('a design whose plan was recorded as clean is buildable', () => {
   assert.deepEqual(designStatuses(repo), [{ design: '001-example', buildable: true, reasons: [] }])
 })
 
+test('a mistake in the repo config does not change which designs have a finished plan', () => {
+  const { repo, record } = plannedRepo()
+  record()
+  fs.writeFileSync(path.join(repo, 'factory', 'config.json'), '{ "aprover": "someone" }')
+  assert.deepEqual(designStatuses(repo), [{ design: '001-example', buildable: true, reasons: [] }])
+})
+
 test('changing the design after planning makes it not buildable', () => {
   const { repo, dir, record } = plannedRepo()
   record()
