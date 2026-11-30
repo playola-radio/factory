@@ -57,17 +57,25 @@ export interface BuildHandle {
   stop(): void
 }
 
-// The watcher's whole contact with the world: start a build, sleep, log. Injected so the loop tests without processes.
+// The watcher's whole contact with the world: start a build, sleep, log, read the clock. Injected so the loop
+// tests without processes or real time.
 export interface WatchEffects {
   startBuild(repo: RepoConfig): BuildHandle
   sleep(ms: number, signal: AbortSignal): Promise<void>
   log(message: string): void
+  now(): number
 }
+
+// repo path → why and when it was parked. A non-zero build exit pauses its repo; after COOLDOWN_MS the watcher
+// lets it build again on its own, so a transient failure no longer needs a human or a deploy to clear.
+export type Paused = Map<string, { code: number; at: number }>
+
+export const COOLDOWN_MS = 30 * 60 * 1000
 
 // The thin scheduler: keep a `factory build` running for each repo. A build that exits 0 is a clean poll and may
 // start again; one that exits non-zero pauses its repo until this process restarts. Nothing else is read.
-// `paused` (repo path → exit code) is passed in so the marge sender can report which repos stopped.
-export async function watch(config: WatchConfig, effects: WatchEffects, stop: Promise<void>, paused = new Map<string, number>()): Promise<void> {
+// `paused` is passed in so the marge sender can report which repos stopped; see the Paused type.
+export async function watch(config: WatchConfig, effects: WatchEffects, stop: Promise<void>, paused: Paused = new Map()): Promise<void> {
   let stopping = false
   // Aborted on shutdown so the pending poll sleep clears its timer at once, rather than keeping the process
   // alive (and launchd waiting to restart it) for the rest of pollSeconds.
@@ -81,15 +89,22 @@ export async function watch(config: WatchConfig, effects: WatchEffects, stop: Pr
   while (!stopping) {
     for (const repo of config.repos) {
       if (stopping) break
-      if (running.has(repo.path) || paused.has(repo.path)) continue
+      if (running.has(repo.path)) continue
+      const pause = paused.get(repo.path)
+      // Still cooling down: leave it. Past the cooldown: clear the pause and let it build again.
+      if (pause) {
+        if (effects.now() - pause.at < COOLDOWN_MS) continue
+        paused.delete(repo.path)
+        effects.log(`cooldown elapsed for ${repo.path}; letting it build again.`)
+      }
       const handle = effects.startBuild(repo)
       running.set(repo.path, handle)
       effects.log(`Started factory build for ${repo.path} on ${repo.base}.`)
       void handle.done.then((code) => {
         running.delete(repo.path)
         if (!stopping && code !== 0) {
-          paused.set(repo.path, code)
-          effects.log(`factory build for ${repo.path} exited ${code}; leaving it until the watcher restarts.`)
+          paused.set(repo.path, { code, at: effects.now() })
+          effects.log(`factory build for ${repo.path} exited ${code}; pausing it for ${COOLDOWN_MS / 60000} min.`)
         }
       })
     }
@@ -153,5 +168,6 @@ export function realWatchEffects(binPath: string): WatchEffects {
         signal.addEventListener('abort', onAbort, { once: true })
       }),
     log: (message) => console.error(message),
+    now: () => Date.now(),
   }
 }

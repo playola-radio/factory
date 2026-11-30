@@ -15,13 +15,15 @@ Someone else wrote the plan below. Try to prove it is wrong. Look for:
 - PRs that are trivially small, or one PR too large to review;
 - tests that would not catch the behaviour they claim to cover.
 
+You get one pass. Report every finding now, not the most important few: a finding you hold back costs a full extra review round. Before answering, walk the whole plan in order — every PR, every step, every test line, every screenshot and every "Done when" item — and for each behaviour the plan specifies, also check what it interacts with: state that must survive or reset when components remount, requests that overlap or settle out of order, errors passing through wrappers, and every state a screenshot shows.
+
 Severity:
 
 - `P1`: the plan would build the wrong thing, or cannot be built as written.
-- `P2`: a gap or error an implementer would hit and have to resolve by guessing.
-- `P3`: minor; the plan is safe to build without fixing it. A missing or weak test is `P3` unless the gap hides a `P1` or `P2` problem the plan would otherwise ship.
+- `P2`: following the plan as written would likely produce something visibly wrong, lost or broken in normal use, and neither the design, the screenshots nor the existing code settles it.
+- `P3`: everything else: rare timing cases, failures that are loud and harmless, wording or styling a screenshot already shows, and detail a competent implementer would settle from the code. Still report them, since they are listed for the owner, but they do not block. A missing or weak test is `P3` unless the gap hides a `P1` or `P2` problem the plan would otherwise ship.
 
-Report every problem you find in this one pass; there may be no later review. Do not raise a finding from an earlier round again unless the plan below still has that problem.
+Do not raise a finding from an earlier round again unless the plan below still has that problem.
 
 For each finding give `where` (PR number and step, or design file), `problem`, and the `fix`. Report only what you verified in the design or the code. An empty list is a claim that the plan is right; make it only if it is true.
 

@@ -95,7 +95,7 @@ test('a repo the watcher paused is stopped, with the exit code and the first pro
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1), event('pr waiting on owner', '2026-11-21T18:31:00.000Z', 1)]
   const stuck = report(1, { state: 'needs attention', problems: ['Check failed: npm test', 'Blocked: no access'] })
   const [build] = snapshot([watched({ exitCode: 2 }, { 1: stuck })], events, NOW).builds
-  assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; paused until the watcher restarts. Check failed: npm test'])
+  assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; paused, will retry automatically. Check failed: npm test'])
 })
 
 test('a review fix that failed stays at the reviewers stage', () => {
