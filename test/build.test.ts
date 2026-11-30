@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -1005,7 +1005,8 @@ test('a nearly full disk does not stop an approved PR from merging and answering
   assert.deepEqual([merged, answered], [true, true])
 })
 
-test('the build command runs the whole startup path and exits 0 when there is nothing to build', () => {
+// A clone whose GitHub is a local bare repository holding `branches`, and a fresh factory home.
+function cliSetup(branches: string[], prepare: (clone: string) => void = () => {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-cli-'))
   const origin = path.join(tmp, 'owner', 'app.git')
   fs.mkdirSync(origin, { recursive: true })
@@ -1014,16 +1015,43 @@ test('the build command runs the whole startup path and exits 0 when there is no
   execFileSync('git', ['clone', origin, clone])
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example' }
   fs.writeFileSync(path.join(clone, 'README.md'), 'hi')
-  execFileSync('git', ['-C', clone, 'checkout', '-b', 'develop'])
+  prepare(clone)
+  execFileSync('git', ['-C', clone, 'checkout', '-b', branches[0]])
   execFileSync('git', ['-C', clone, 'add', '-A'])
   execFileSync('git', ['-C', clone, 'commit', '-m', 'init'], { env: gitEnv })
-  execFileSync('git', ['-C', clone, 'push', '-u', 'origin', 'develop'])
+  for (const branch of branches) execFileSync('git', ['-C', clone, 'push', 'origin', `HEAD:refs/heads/${branch}`])
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-home-'))
   const bin = path.resolve(import.meta.dirname, '..', 'bin', 'factory.ts')
-  // execFileSync throws unless the command exits 0, so a clean return is the exit-0 assertion.
-  const out = execFileSync('node', [bin, 'build', clone, '--base', 'develop'], { encoding: 'utf8', env: { ...process.env, FACTORY_HOME: home } })
-  assert.match(out, /nothing to build/)
+  const build = (...args: string[]) => spawnSync('node', [bin, 'build', clone, ...args], { encoding: 'utf8', env: { ...process.env, FACTORY_HOME: home } })
+  return { clone, home, build }
+}
+
+test('the build command runs the whole startup path and exits 0 when there is nothing to build', () => {
+  const { home, build } = cliSetup(['develop'])
+  const result = build('--base', 'develop')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /nothing to build/)
   assert.equal(fs.existsSync(path.join(home, 'worktrees', 'owner__app', 'build.pid')), false)
+})
+
+test('a build with no --base and nothing in progress asks for one and never fetches', () => {
+  const { clone, build } = cliSetup(['develop', 'main'])
+  const result = build()
+  assert.equal(result.status, 1)
+  assert.equal(result.stderr.trim(), 'Name the base branch: factory build <repo> --base <branch>. (factory watch passes it from watch.json.)')
+  assert.equal(fs.existsSync(path.join(clone, '.git', 'FETCH_HEAD')), false)
+})
+
+test('a build with no --base resumes the design in progress on its base', () => {
+  const { home, build } = cliSetup(['main'], (clone) => addDesign(clone, '001-first', true))
+  const store = diskStore(home)
+  store.claim({ repo: 'owner/app', design: '001-first', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: 'run' })
+  // A closed PR stops the resumed build before it needs GitHub or an agent.
+  store.savePrReport('owner/app', { state: 'implemented', number: 1, review: { state: 'closed' }, pullRequest: { number: 7, url: 'https://example/7' } } as PrReport)
+  const result = build()
+  assert.equal(result.status, 2, result.stderr)
+  assert.match(result.stderr, /already in progress: 001-first on main\./)
+  assert.equal(JSON.parse(result.stdout).base, 'main')
 })
 
 test('acquireLock writes this process as the owner when no build holds the lock', () => {

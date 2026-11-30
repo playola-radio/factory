@@ -139,12 +139,12 @@ export interface Store {
   // A review pass's result, kept by the code, prompt and model it reviewed so a resumed gate does not pay for it twice.
   gatePass<T>(repo: string, key: string): { findings: T[] } | null
   saveGatePass<T>(repo: string, key: string, pass: { findings: T[] }): void
-  // With a report, also keeps a copy of it as this event's artifact, until marge has accepted it.
+  // With a report, also keeps a copy of it as this event's artifact, until the report server has accepted it.
   record(event: FactoryEvent, report?: PrReport): void
   eventLog(): string
   artifact(id: string): object | null
   forgetArtifact(id: string): void
-  // Byte offset into the event log just past the last line marge accepted.
+  // Byte offset into the event log just past the last line the report server accepted.
   syncCursor(): number
   saveSyncCursor(offset: number): void
 }
@@ -162,7 +162,7 @@ export const legacyRunId = (repo: string, design: string, claimedAt: string) => 
 function artifactBody(report: PrReport): object {
   const { worktree: _, ...body } = report
   if (Buffer.byteLength(JSON.stringify(body)) <= MAX_ARTIFACT_BYTES) return body
-  return { omitted: 'The full report was over 256 KiB, the most marge keeps.' }
+  return { omitted: 'The full report was over 256 KiB, the most the report server keeps.' }
 }
 
 export function diskStore(home: string): Store {

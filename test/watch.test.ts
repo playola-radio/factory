@@ -208,7 +208,7 @@ test('stopping a build kills the agents it spawned, not just its own process', a
   assert.equal(alive(grandchild), false, 'the agent must be killed when the build is stopped')
 })
 
-test('a build never sees the token for reporting to marge', async (t) => {
+test('a build never sees the token for reporting to the report server', async (t) => {
   const previous = process.env.FACTORY_REPORT_TOKEN
   process.env.FACTORY_REPORT_TOKEN = 'secret-token'
   t.after(() => {
