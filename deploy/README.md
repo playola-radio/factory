@@ -14,7 +14,7 @@ Two launchd agents keep the watcher up and on the latest factory code:
 ./deploy/install-launchd.sh      # renders both plists into ~/Library/LaunchAgents and loads them
 ```
 
-Then, on this machine (neither file is in the repo):
+Then, on this machine (none of these files is in the repo):
 
 1. `~/.factory/watch.json` — the repos to watch, e.g.
    ```json
@@ -31,6 +31,13 @@ Then, on this machine (neither file is in the repo):
    ([the contract](../docs/reporting.md)); without it the watcher logs once that it is not reporting and builds as
    usual. Builds and their agents never see the token. Failed reports are logged to `watch.log` and retried each
    minute.
+4. `~/.factory/settings.json` (optional) — the account the factory acts as: it authors the factory's commits, pushes,
+   opens PRs, posts evidence and replies. Without the file, or without `githubActor` in it, that is:
+   ```json
+   { "githubActor": { "login": "marge-watson", "name": "Marge", "email": "263082108+marge-watson@users.noreply.github.com" } }
+   ```
+   A `githubActor` needs all three fields, each a non-empty string, and `gh` must be signed in as `login`. Any other key
+   or a wrong type stops every build with an error naming it.
 
 `install-launchd.sh` and `uninstall-launchd.sh` are both safe to run again.
 

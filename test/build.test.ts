@@ -15,6 +15,8 @@ import { buildDesign, buildNextPr, DEMO_OFF, pullRequestTitle } from '../lib/imp
 import { DEFAULT_MODEL } from '../lib/agents.ts'
 import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig } from '../lib/repoConfig.ts'
+import { DEFAULT_ACTOR } from '../lib/settings.ts'
+import type { GithubActor } from '../lib/settings.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -187,7 +189,7 @@ test('the repository is identified the same way from either kind of address', ()
 
 const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
 
-function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG) {
+function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, actor = DEFAULT_ACTOR) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
   const gh = path.join(bin, 'gh')
   fs.writeFileSync(gh, `#!/usr/bin/env node
@@ -200,10 +202,13 @@ else process.stdout.write(process.env.FACTORY_GH_RESPONSE)
   const previousResponse = process.env.FACTORY_GH_RESPONSE
   process.env.PATH = `${bin}:${previousPath}`
   process.env.FACTORY_GH_RESPONSE = JSON.stringify(response)
-  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', config)
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', config, actor)
+  const calls = () => fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[])
   return {
     workshop,
-    posted: () => fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]).filter((args) => args[0] === 'pr'),
+    posted: () => calls().filter((args) => args[0] === 'pr'),
+    // The accounts gh was asked for a token of.
+    usersAsked: () => [...new Set(calls().filter((args) => args[0] === 'auth').map((args) => args[args.indexOf('--user') + 1]))],
     restore() {
       process.env.PATH = previousPath
       if (previousResponse === undefined) delete process.env.FACTORY_GH_RESPONSE
@@ -251,8 +256,8 @@ test('owner reviews and comments keep their globally unique IDs', { concurrency:
 })
 
 // What the factory makes of one pull request on GitHub, in a repo with this config.
-function stateOf(overrides: Record<string, unknown>, config?: RepoConfig): PullRequestState {
-  const { workshop, restore } = workshopWithGitHubResponse(githubResponse(overrides), config)
+function stateOf(overrides: Record<string, unknown>, config?: RepoConfig, actor?: GithubActor): PullRequestState {
+  const { workshop, restore } = workshopWithGitHubResponse(githubResponse(overrides), config, actor)
   try {
     return workshop.pullRequestState(8)
   } finally {
@@ -324,6 +329,96 @@ test('a repo with no review bot cannot be asked to review again', { concurrency:
   } finally {
     restore()
   }
+})
+
+const OTHER_BOT: GithubActor = { login: 'other-bot', name: 'Other Bot', email: 'bot@example.com' }
+
+for (const [actor, waiting] of [[undefined, 'other-bot'], [OTHER_BOT, 'marge-watson']] as const) {
+  test(`acting as ${actor?.login ?? 'marge-watson'}, only a thread whose last comment is by someone else is an item`, { concurrency: false }, () => {
+    const thread = (login: string) => ({ id: login, isResolved: false, path: 'a.ts', line: 1, comments: { nodes: [{ id: 'q', ...by('greptile-apps'), body: 'why?' }, { id: 'a', ...by(login), body: 'because' }] } })
+    const { items } = stateOf({ reviewThreads: { nodes: [thread('other-bot'), thread('marge-watson')] } }, undefined, actor)
+    assert.deepEqual(items.map((item) => item.id), [waiting])
+  })
+}
+
+test("a login's case does not matter when the factory looks for its own comments", { concurrency: false }, () => {
+  const thread = { id: 'T', isResolved: false, path: 'a.ts', line: 1, comments: { nodes: [{ id: 'a', ...by('Other-Bot'), body: 'because' }] } }
+  assert.deepEqual(stateOf({ reviewThreads: { nodes: [thread] } }, undefined, OTHER_BOT).items, [])
+})
+
+for (const actor of [DEFAULT_ACTOR, OTHER_BOT]) {
+  test(`acting as ${actor.login}, gh is asked for that account's token`, { concurrency: false }, () => {
+    const { workshop, usersAsked, restore } = workshopWithGitHubResponse(githubResponse(), DEFAULT_CONFIG, actor)
+    try {
+      workshop.pullRequestState(8)
+      assert.deepEqual(usersAsked(), [actor.login])
+    } finally {
+      restore()
+    }
+  })
+}
+
+test('not being signed in as the bot account says which account', { concurrency: false }, () => {
+  const { workshop, restore } = workshopWithGitHubResponse({}, DEFAULT_CONFIG, OTHER_BOT)
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-no-gh-'))
+  const withGh = process.env.PATH
+  process.env.PATH = empty
+  try {
+    assert.throws(() => workshop.pullRequestState(8), /gh is not signed in as other-bot\. .*sign in as other-bot/)
+  } finally {
+    process.env.PATH = withGh
+    restore()
+  }
+})
+
+// A workshop acting as other-bot over a real checkout one commit ahead of origin/main, which moved on by one too.
+function divergedCheckout() {
+  const { clone } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
+  const commit = (file: string) => {
+    fs.writeFileSync(path.join(clone, file), file)
+    execFileSync('git', ['-C', clone, 'add', '-A'])
+    execFileSync('git', ['-C', clone, '-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', file])
+  }
+  commit('theirs')
+  execFileSync('git', ['-C', clone, 'push', '-q', 'origin', 'HEAD:main'])
+  execFileSync('git', ['-C', clone, 'reset', '-q', '--hard', 'HEAD~1'])
+  commit('ours')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  return { clone, workshop, log: (format: string) => execFileSync('git', ['-C', clone, 'log', '-1', `--format=${format}`], { encoding: 'utf8' }).trim() }
+}
+const OTHER_BOT_WROTE = 'Other Bot <bot@example.com> / Other Bot <bot@example.com>'
+
+test("a clean merge of the base branch is the bot account's commit", () => {
+  const { clone, workshop, log } = divergedCheckout()
+  assert.equal(workshop.mergeBase(clone, 'main'), 'merged')
+  assert.equal(log('%P').split(' ').length, 2)
+  assert.equal(log('%an <%ae> / %cn <%ce>'), OTHER_BOT_WROTE)
+})
+
+test("an agent's commits are the bot account's", { concurrency: false }, async () => {
+  const { clone, log } = divergedCheckout()
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agent-'))
+  const bin = path.join(tmp, 'bin')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+require('node:child_process').execFileSync('git', ['commit', '--allow-empty', '-qm', 'built'])
+console.log(JSON.stringify({ type: 'result', structured_output: {} }))
+`, { mode: 0o755 })
+  const workshop = realWorkshop(clone, 'owner/app', path.join(tmp, 'worktrees'), path.join(tmp, 'run'), 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const previousPath = process.env.PATH
+  process.env.PATH = `${bin}:${previousPath}`
+  try {
+    await workshop.implement(clone, 'prompt', 'implement')
+  } finally {
+    process.env.PATH = previousPath
+  }
+  assert.equal(log('%s / %an <%ae> / %cn <%ce>'), `built / ${OTHER_BOT_WROTE}`)
+})
+
+test("moving a design to done is the bot account's commit", () => {
+  const { clone, workshop, log } = divergedCheckout()
+  assert.equal(workshop.markDesignBuilt(clone, '001-first'), true)
+  assert.equal(log('%an <%ae> / %cn <%ce>'), OTHER_BOT_WROTE)
 })
 
 test('install preserves an existing factory command', () => {
@@ -1176,6 +1271,38 @@ test("a build merges on the approval of the approver named in the base branch's 
   } finally {
     restore()
   }
+})
+
+for (const [what, settings, login] of [
+  ['with a settings file, a build acts as the account it names', JSON.stringify({ githubActor: OTHER_BOT }), 'other-bot'],
+  ['without a settings file, a build acts as marge-watson', undefined, 'marge-watson'],
+] as const) {
+  test(what, () => {
+    const { home, build } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
+    if (settings) fs.writeFileSync(path.join(home, 'settings.json'), settings)
+    const store = diskStore(home)
+    store.claim({ repo: 'owner/app', design: '001-first', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: 'run' })
+    const worktree = path.join(home, 'worktrees', 'owner__app', 'factory__001-first__pr-1')
+    store.savePrReport('owner/app', { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' }, gate: { state: 'clean', rounds: [], problems: [] } } as unknown as PrReport)
+    const approval = { id: 'r', ...by('briankeane'), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
+    const { usersAsked, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
+    try {
+      const result = build('--one-design')
+      assert.match(result.stdout, /all PRs merged/, result.stderr)
+      assert.deepEqual(usersAsked(), [login])
+    } finally {
+      restore()
+    }
+  })
+}
+
+test('a mistake in the settings file stops the build before a design is claimed', () => {
+  const { home, build } = cliSetup(['main'], (clone) => addDesign(clone, '001-first', true))
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ github_actor: OTHER_BOT }))
+  const result = build('--base', 'main')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /^settings\.json: unknown key "github_actor"/)
+  assert.equal(diskStore(home).claimFor('owner/app'), null)
 })
 
 test('status lists a mistyped key in the config as a reason no design can be built', () => {

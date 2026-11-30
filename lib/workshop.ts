@@ -8,6 +8,7 @@ import { readDesign } from './design.ts'
 import { reasonsNotBuildable } from './readiness.ts'
 import { evidenceDir, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
 import type { RepoConfig } from './repoConfig.ts'
+import type { GithubActor } from './settings.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
 
 export interface BreakFinding {
@@ -112,21 +113,19 @@ const IMPLEMENT_TIMEOUT_MS = 4 * 60 * 60 * 1000
 const REVIEW_TIMEOUT_MS = 20 * 60 * 1000
 const schema = (name: string) => path.join(import.meta.dirname, '..', 'schemas', `${name}.json`)
 
-// The account that authors the factory's commits and opens its PRs, so the owner can review and approve them.
-const AUTHOR = { login: 'marge-watson', name: 'Marge', email: '263082108+marge-watson@users.noreply.github.com' }
 const POLL_MS = 2 * 60 * 1000
-const AUTHOR_ENV = { GIT_AUTHOR_NAME: AUTHOR.name, GIT_AUTHOR_EMAIL: AUTHOR.email, GIT_COMMITTER_NAME: AUTHOR.name, GIT_COMMITTER_EMAIL: AUTHOR.email }
+const actorEnv = ({ name, email }: GithubActor) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email })
 
-function authorToken(): string {
+function actorToken({ login }: GithubActor): string {
   try {
-    return execFileSync('gh', ['auth', 'token', '--user', AUTHOR.login], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return execFileSync('gh', ['auth', 'token', '--user', login], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   } catch {
-    throw new Error(`gh is not signed in as ${AUTHOR.login}. Run: gh auth login, sign in as ${AUTHOR.login}, then gh auth switch to go back to your own account.`)
+    throw new Error(`gh is not signed in as ${login}. Run: gh auth login, sign in as ${login}, then gh auth switch to go back to your own account.`)
   }
 }
 
-const asAuthor = (cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: authorToken() } })
-const gh = (...args: string[]) => execFileSync('gh', args, asAuthor(process.cwd())).trim()
+const optionsAs = (actor: GithubActor, cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: actorToken(actor) } })
+const ghAs = (actor: GithubActor, ...args: string[]) => execFileSync('gh', args, optionsAs(actor, process.cwd())).trim()
 
 // A GitHub/git failure worth retrying: a transient server, network, or rate-limit blip, never a 4xx or a real
 // error. A one-off HTTP 504 on a read used to abort a whole build and park the repo (see the 2026-11-29 spec).
@@ -154,8 +153,6 @@ export function retryTransient<T>(run: () => T, opts: { attempts?: number; delay
   }
 }
 
-const ghRead = (...args: string[]) => retryTransient(() => gh(...args))
-
 const STATE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
   state headRefOid mergeable
   reviews(last:100){nodes{id databaseId author{login} state body commit{oid}}}
@@ -175,11 +172,15 @@ export function baseView(repo: string, worktreesDir: string, base: string): stri
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
 
-export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig): Workshop {
+export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig, actor: GithubActor): Workshop {
+  const actorGitEnv = actorEnv(actor)
+  const asActor = (cwd: string) => optionsAs(actor, cwd)
+  const gh = (...args: string[]) => ghAs(actor, ...args)
+  const ghRead = (...args: string[]) => retryTransient(() => gh(...args))
   const writer = (schemaName: string, cwd: string, prompt: string, step: string) => {
     const tmpdir = scratchDir(worktreesDir, cwd)
     fs.mkdirSync(tmpdir, { recursive: true })
-    return runAgent({ vendor: 'claude', model, prompt, schemaFile: schema(schemaName), cwd, runDir, step, canWrite: true, timeoutMs: IMPLEMENT_TIMEOUT_MS, env: { ...AUTHOR_ENV, TMPDIR: tmpdir } })
+    return runAgent({ vendor: 'claude', model, prompt, schemaFile: schema(schemaName), cwd, runDir, step, canWrite: true, timeoutMs: IMPLEMENT_TIMEOUT_MS, env: { ...actorGitEnv, TMPDIR: tmpdir } })
   }
   const reviewer = (schemaName: string, cwd: string, prompt: string, step: string) =>
     runAgent({ vendor: 'outside', model: DEFAULT_MODEL.outside, prompt, schemaFile: schema(schemaName), cwd, runDir, step, timeoutMs: REVIEW_TIMEOUT_MS })
@@ -195,7 +196,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     mergeBase(worktree, base) {
       retryTransient(() => git(worktree, 'fetch', 'origin', base))
       try {
-        git(worktree, 'merge', '--no-edit', `origin/${base}`)
+        execFileSync('git', ['-C', worktree, 'merge', '--no-edit', `origin/${base}`], { env: { ...process.env, ...actorGitEnv } })
         return 'merged'
       } catch {
         if (git(worktree, 'diff', '--name-only', '--diff-filter=U') === '') throw new Error(`Could not merge origin/${base} into ${worktree}`)
@@ -218,13 +219,13 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       if (!fs.existsSync(path.join(worktree, 'factory', 'ready', design))) return false
       fs.mkdirSync(path.join(worktree, 'factory', 'done'), { recursive: true })
       git(worktree, 'mv', `factory/ready/${design}`, `factory/done/${design}`)
-      execFileSync('git', ['-C', worktree, 'commit', '-m', `chore: mark design ${design} as built`], { env: { ...process.env, ...AUTHOR_ENV } })
+      execFileSync('git', ['-C', worktree, 'commit', '-m', `chore: mark design ${design} as built`], { env: { ...process.env, ...actorGitEnv } })
       return true
     },
     // baseView keeps worktreesDir/base checked out to origin/base, so this reflects whether base still holds the design in ready.
     designAwaitingDone: (design) => fs.existsSync(path.join(worktreesDir, 'base', 'factory', 'ready', design)),
     openPullRequest(worktree, branch, base, title, body) {
-      const options = asAuthor(worktree)
+      const options = asActor(worktree)
       const gh = (...args: string[]) => execFileSync('gh', args, options).trim()
       this.push(worktree, branch)
       const existing = JSON.parse(retryTransient(() => gh('pr', 'list', '-R', repoId, '--head', branch, '--state', 'open', '--json', 'number,url')))[0] as PullRequest | undefined
@@ -245,11 +246,11 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     publishEvidence(worktree, number) {
       const makefile = path.join(worktree, 'Makefile')
       if (fs.existsSync(makefile) && /^ux-evidence-publish:/m.test(fs.readFileSync(makefile, 'utf8'))) {
-        execFileSync('make', ['ux-evidence-publish', `PR=${number}`], asAuthor(worktree))
+        execFileSync('make', ['ux-evidence-publish', `PR=${number}`], asActor(worktree))
       }
       const dir = evidenceDir(scratchDir(worktreesDir, worktree))
       return publishEvidenceFiles(dir, (body, attachments) => {
-        const options = asAuthor(dir)
+        const options = asActor(dir)
         const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
         const id = /issuecomment-(\d+)/.exec(url)?.[1]
         if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
@@ -257,7 +258,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       })
     },
     push(worktree, branch) {
-      execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], asAuthor(worktree))
+      execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], asActor(worktree))
     },
     pullRequestState(number) {
       const [owner, name] = repoId.split('/')
@@ -275,7 +276,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const bot = config.reviewBot
       const botComment = bot && pr.comments.nodes.filter((comment: any) => login(comment) === bot.login).at(-1)
       const threads: ReviewItem[] = pr.reviewThreads.nodes
-        .filter((thread: any) => !thread.isResolved && login(thread.comments.nodes.at(-1)) !== AUTHOR.login)
+        .filter((thread: any) => !thread.isResolved && login(thread.comments.nodes.at(-1)).toLowerCase() !== actor.login.toLowerCase())
         .map((thread: any) => ({
           id: thread.id,
           kind: 'thread',

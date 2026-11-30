@@ -18,6 +18,7 @@ import { baseView, realWorkshop } from '../lib/workshop.ts'
 import { designValues, renderPrompt } from '../lib/prompts.ts'
 import { designStatuses } from '../lib/readiness.ts'
 import { readRepoConfig } from '../lib/repoConfig.ts'
+import { readSettings } from '../lib/settings.ts'
 import type { Review, Vendor } from '../lib/types.ts'
 
 const USAGE = `Usage:
@@ -31,7 +32,7 @@ const USAGE = `Usage:
                                   start the next design on the base branch as GitHub has it (or continue the one in progress) and implement its next PR
                                   in a fresh worktree, or finish one that needs attention (three attempts at most), then put it
                                   through the review gate (the outside model tries to break it and audits it for excess, the implementer
-                                  fixes, three rounds at most), then push it and open its PR as marge-watson and stay with it: fix or answer what reviewers say, merge it once
+                                  fixes, three rounds at most), then push it and open its PR as the factory's bot account (settings.json, default marge-watson) and stay with it: fix or answer what reviewers say, merge it once
                                   the owner approves, and go on to the next PR and then the next design (the last PR moves its design to factory/done;
                                   --one-design stops once the current design is finished); --base is the branch its PRs go into, required unless a
                                   build is in progress, which carries on with its own)
@@ -137,6 +138,7 @@ async function main() {
     }
     const base = values.base || world.store.claimFor(world.repoId)?.base
     if (!base) throw new Error('Name the base branch: factory build <repo> --base <branch>. (factory watch passes it from watch.json.)')
+    const { githubActor } = readSettings(HOME)
     // Hold the build lock before baseView and everything after it: baseView writes the shared `base` worktree,
     // so two builds on the same repo must never reach it at once. acquireLock (above) takes build.pid atomically
     // and refuses to overwrite a lock a live build still holds, so a second build cannot run agents in the same
@@ -154,7 +156,7 @@ async function main() {
       }
       const runDir = path.join(HOME, 'runs', `${path.basename(repo)}-${report.design}-build`)
       console.error(`${report.state}: ${report.design} on ${base}. Agent traces: ${runDir}/traces`)
-      const pr = await buildDesign(report.claim.prs, report.claim, world, realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude, config))
+      const pr = await buildDesign(report.claim.prs, report.claim, world, realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude, config, githubActor))
       console.log(JSON.stringify({ design: report.design, base, ...pr }, null, 2))
       if (pr.state !== 'all PRs merged') {
         process.exitCode = 2
