@@ -40,6 +40,25 @@ factory abandon <repo-path>                    # give up the design in progress
 `factory build` needs `--base` unless a build is already in progress, which carries on with its own base. Run
 `factory` with no arguments for the full usage. Tests: `npm test`.
 
+## Repo settings
+
+A repo can say who approves its pull requests and which review bot it uses in an optional `factory/config.json`:
+
+```json
+{ "approver": "briankeane", "reviewBot": "greptile" }
+```
+
+| Key | Value | When left out | Meaning |
+|---|---|---|---|
+| `approver` | a GitHub login, written exactly as GitHub shows it | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
+| `reviewBot` | `"greptile"` or `null` | `"greptile"` | The review bot: its failed checks are not counted, and it is asked to review again when a fix is pushed and its score was below 4 out of 5. `null` means the repo has no review bot: every failed check counts and no bot is asked to review again. |
+| `afterPush` | anything | | Ignored. |
+
+`factory build` reads the file from the base branch as GitHub has it, so a change takes effect once it is merged,
+from the next time a build starts or resumes. A repo without the file gets both defaults. Any other key or value is
+an error: `factory status` lists it as a reason every design cannot be built, and `factory build` stops with the
+same message before it claims a design.
+
 ## Demo environment
 
 Where a repo calls for UX evidence, a PR records its "Done when" items against the safe demo environment the repo

@@ -7,6 +7,7 @@ import { removeWorktree, scratchDir } from './cleanup.ts'
 import { readDesign } from './design.ts'
 import { reasonsNotBuildable } from './readiness.ts'
 import { evidenceDir, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
+import type { RepoConfig } from './repoConfig.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
 
 export interface BreakFinding {
@@ -21,7 +22,8 @@ export interface ExcessFinding {
   breaks: string
 }
 
-// One unresolved review thread that is waiting on the author, or one top-level comment from the owner.
+// One unresolved review thread that is waiting on the author, or one top-level comment from the owner
+// (the repo's approver).
 export interface ReviewItem {
   id: string
   kind: 'thread' | 'comment'
@@ -43,7 +45,8 @@ export interface PullRequestState {
   conflicts: boolean
   checks: 'pending' | 'passed' | 'failed'
   failedChecks: string[]
-  greptileScore: number | null
+  // Null when the repo has no review bot, or its bot has not scored the PR.
+  reviewBotScore: number | null
   items: ReviewItem[]
 }
 
@@ -111,9 +114,6 @@ const schema = (name: string) => path.join(import.meta.dirname, '..', 'schemas',
 
 // The account that authors the factory's commits and opens its PRs, so the owner can review and approve them.
 const AUTHOR = { login: 'marge-watson', name: 'Marge', email: '263082108+marge-watson@users.noreply.github.com' }
-// The only account whose approval lets a PR merge.
-const OWNER = 'briankeane'
-const GREPTILE = 'greptile-apps'
 const POLL_MS = 2 * 60 * 1000
 const AUTHOR_ENV = { GIT_AUTHOR_NAME: AUTHOR.name, GIT_AUTHOR_EMAIL: AUTHOR.email, GIT_COMMITTER_NAME: AUTHOR.name, GIT_COMMITTER_EMAIL: AUTHOR.email }
 
@@ -175,7 +175,7 @@ export function baseView(repo: string, worktreesDir: string, base: string): stri
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
 
-export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string): Workshop {
+export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig): Workshop {
   const writer = (schemaName: string, cwd: string, prompt: string, step: string) => {
     const tmpdir = scratchDir(worktreesDir, cwd)
     fs.mkdirSync(tmpdir, { recursive: true })
@@ -267,22 +267,23 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const failedChecks = checks
         .filter((check) => ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'ERROR', 'STARTUP_FAILURE', 'STALE'].includes(check.conclusion ?? check.state ?? ''))
         .map((check) => check.name ?? check.context ?? 'a check')
-        .filter((check) => !/greptile/i.test(check))
+        .filter((check) => !config.reviewBot?.isItsCheck(check))
       const login = (node: { author: { login: string } | null }) => node.author?.login ?? ''
-      const verdict = pr.reviews.nodes.filter((review: any) => login(review) === OWNER && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)).at(-1)
-      const greptile = pr.comments.nodes.filter((comment: any) => login(comment) === GREPTILE).at(-1)
+      const verdict = pr.reviews.nodes.filter((review: any) => login(review) === config.approver && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)).at(-1)
+      const bot = config.reviewBot
+      const botComment = bot && pr.comments.nodes.filter((comment: any) => login(comment) === bot.login).at(-1)
       const threads: ReviewItem[] = pr.reviewThreads.nodes
         .filter((thread: any) => !thread.isResolved && login(thread.comments.nodes.at(-1)) !== AUTHOR.login)
         .map((thread: any) => ({
           id: thread.id,
           kind: 'thread',
           latest: thread.comments.nodes.at(-1).id,
-          fromOwner: thread.comments.nodes.some((comment: any) => login(comment) === OWNER),
+          fromOwner: thread.comments.nodes.some((comment: any) => login(comment) === config.approver),
           where: `${thread.path}${thread.line ? `:${thread.line}` : ''}`,
           text: thread.comments.nodes.map((comment: any) => `${login(comment)}: ${comment.body}`).join('\n\n'),
         }))
       const comments: ReviewItem[] = [...pr.comments.nodes, ...pr.reviews.nodes]
-        .filter((comment: any) => login(comment) === OWNER && comment.body.trim() !== '')
+        .filter((comment: any) => login(comment) === config.approver && comment.body.trim() !== '')
         .map((comment: any) => ({ id: comment.id, kind: 'comment', latest: comment.id, fromOwner: true, text: comment.body }))
       return {
         state: pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : 'open',
@@ -291,7 +292,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         conflicts: pr.mergeable === 'CONFLICTING',
         checks: pending ? 'pending' : failedChecks.length > 0 ? 'failed' : 'passed',
         failedChecks,
-        greptileScore: greptile ? Number(/Confidence Score: (\d)\/5/.exec(greptile.body)?.[1] ?? NaN) : null,
+        reviewBotScore: bot && botComment ? bot.score(botComment.body) : null,
         items: [...threads, ...comments],
       }
     },
@@ -305,7 +306,10 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       gh('api', 'graphql', '-f', 'query=mutation($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{id}}}', '-f', `thread=${item.id}`, '-f', `body=${body}`)
       if (resolve) gh('api', 'graphql', '-f', 'query=mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}', '-f', `thread=${item.id}`)
     },
-    requestReview: (number) => void gh('pr', 'comment', String(number), '-R', repoId, '--body', '@greptile review this'),
+    requestReview(number) {
+      if (!config.reviewBot) throw new Error(`${repoId} has no review bot to ask for another review of PR ${number}.`)
+      gh('pr', 'comment', String(number), '-R', repoId, '--body', config.reviewBot.reReviewComment)
+    },
     merge: (number, head) => void gh('pr', 'merge', String(number), '-R', repoId, '--merge', '--match-head-commit', head),
     discardWorktree: (worktree, branch, base) => void removeWorktree(repo, worktreesDir, worktree, branch, base, true),
     wait: () => new Promise((resolve) => setTimeout(resolve, POLL_MS)),

@@ -17,6 +17,7 @@ import type { Paused } from '../lib/watch.ts'
 import { baseView, realWorkshop } from '../lib/workshop.ts'
 import { designValues, renderPrompt } from '../lib/prompts.ts'
 import { designStatuses } from '../lib/readiness.ts'
+import { readRepoConfig } from '../lib/repoConfig.ts'
 import type { Review, Vendor } from '../lib/types.ts'
 
 const USAGE = `Usage:
@@ -103,7 +104,16 @@ async function main() {
   })
   const [command, ...rest] = positionals
   if (command === 'status' && rest.length === 1) {
-    const statuses = designStatuses(path.resolve(rest[0]))
+    const repo = path.resolve(rest[0])
+    const statuses = designStatuses(repo)
+    try {
+      readRepoConfig(repo)
+    } catch (error) {
+      for (const status of statuses) {
+        status.reasons.push((error as Error).message)
+        status.buildable = false
+      }
+    }
     console.log(JSON.stringify(statuses, null, 2))
     return
   }
@@ -134,7 +144,9 @@ async function main() {
     // room for this few-byte write; the free-space floor keeps factory builds from ever driving the volume to
     // the point where even that would fail.
     for (;;) {
-      const report = startOrResume(baseView(repo, worktreesDir, base), world, base)
+      const view = baseView(repo, worktreesDir, base)
+      const config = readRepoConfig(view)
+      const report = startOrResume(view, world, base)
       if (report.state !== 'started' && report.state !== 'already in progress') {
         console.log(JSON.stringify(report, null, 2))
         if (report.state !== 'nothing to build') process.exitCode = 1
@@ -142,7 +154,7 @@ async function main() {
       }
       const runDir = path.join(HOME, 'runs', `${path.basename(repo)}-${report.design}-build`)
       console.error(`${report.state}: ${report.design} on ${base}. Agent traces: ${runDir}/traces`)
-      const pr = await buildDesign(report.claim.prs, report.claim, world, realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude))
+      const pr = await buildDesign(report.claim.prs, report.claim, world, realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude, config))
       console.log(JSON.stringify({ design: report.design, base, ...pr }, null, 2))
       if (pr.state !== 'all PRs merged') {
         process.exitCode = 2

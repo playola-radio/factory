@@ -13,6 +13,8 @@ import { watchPr } from '../lib/review.ts'
 import { recordApprovedPlan } from '../lib/readiness.ts'
 import { buildDesign, buildNextPr, DEMO_OFF, pullRequestTitle } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
+import { REVIEW_BOTS } from '../lib/repoConfig.ts'
+import type { RepoConfig } from '../lib/repoConfig.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -183,10 +185,13 @@ test('the repository is identified the same way from either kind of address', ()
   assert.equal(repoIdFromRemote('https://github.com/owner/app'), 'owner/app')
 })
 
-function workshopWithGitHubResponse(response: object) {
+const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+
+function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
   const gh = path.join(bin, 'gh')
   fs.writeFileSync(gh, `#!/usr/bin/env node
+require('node:fs').appendFileSync(require('node:path').join(__dirname, 'calls'), JSON.stringify(process.argv.slice(2)) + '\\n')
 if (process.argv[2] === 'auth') process.stdout.write('token')
 else process.stdout.write(process.env.FACTORY_GH_RESPONSE)
 `)
@@ -195,9 +200,10 @@ else process.stdout.write(process.env.FACTORY_GH_RESPONSE)
   const previousResponse = process.env.FACTORY_GH_RESPONSE
   process.env.PATH = `${bin}:${previousPath}`
   process.env.FACTORY_GH_RESPONSE = JSON.stringify(response)
-  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model')
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', config)
   return {
     workshop,
+    posted: () => fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]).filter((args) => args[0] === 'pr'),
     restore() {
       process.env.PATH = previousPath
       if (previousResponse === undefined) delete process.env.FACTORY_GH_RESPONSE
@@ -239,6 +245,79 @@ test('owner reviews and comments keep their globally unique IDs', { concurrency:
   }))
   try {
     assert.deepEqual(workshop.pullRequestState(8).items.map((item) => item.id), ['comment-id', 'review-id'])
+  } finally {
+    restore()
+  }
+})
+
+// What the factory makes of one pull request on GitHub, in a repo with this config.
+function stateOf(overrides: Record<string, unknown>, config?: RepoConfig): PullRequestState {
+  const { workshop, restore } = workshopWithGitHubResponse(githubResponse(overrides), config)
+  try {
+    return workshop.pullRequestState(8)
+  } finally {
+    restore()
+  }
+}
+const by = (login: string) => ({ author: { login } })
+const SOMEONE: RepoConfig = { ...DEFAULT_CONFIG, approver: 'someone' }
+const NO_BOT: RepoConfig = { ...DEFAULT_CONFIG, reviewBot: null }
+
+for (const [config, login, approved] of [[SOMEONE, 'someone', true], [SOMEONE, 'briankeane', false], [DEFAULT_CONFIG, 'briankeane', true], [DEFAULT_CONFIG, 'someone', false]] as const) {
+  test(`with approver ${config.approver}, an approval by ${login} ${approved ? 'approves' : 'does not approve'} the PR`, { concurrency: false }, () => {
+    const review = { id: 'r', ...by(login), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
+    assert.equal(stateOf({ reviews: { nodes: [review] } }, config).approved, approved)
+  })
+}
+
+test("the repo's approver's threads, comments and reviews are the owner's, and nobody else's are", { concurrency: false }, () => {
+  const thread = (login: string) => ({ id: `thread by ${login}`, isResolved: false, path: 'a.ts', line: 1, comments: { nodes: [{ id: 'c', ...by(login), body: 'why?' }] } })
+  const comment = (login: string) => ({ id: `comment by ${login}`, ...by(login), body: 'rename it' })
+  const review = (login: string) => ({ id: `review by ${login}`, ...by(login), state: 'COMMENTED', body: 'see below', commit: { oid: 'abc' } })
+  const both = (make: (login: string) => object) => ({ nodes: [make('someone'), make('briankeane')] })
+  const { items } = stateOf({ reviewThreads: both(thread), comments: both(comment), reviews: both(review) }, SOMEONE)
+  assert.deepEqual(items.map((item) => [item.id, item.fromOwner]), [
+    ['thread by someone', true],
+    ['thread by briankeane', false],
+    ['comment by someone', true],
+    ['review by someone', true],
+  ])
+})
+
+const GREPTILE_FAILED = {
+  comments: { nodes: [{ id: 'old', ...by('greptile-apps'), body: 'Confidence Score: 5/5' }, { id: 'new', ...by('greptile-apps'), body: 'Confidence Score: 2/5' }, { id: 'other', ...by('someone'), body: 'Confidence Score: 4/5' }] },
+  commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ name: 'Greptile Review', status: 'COMPLETED', conclusion: 'FAILURE' }] } } } }] },
+}
+
+test("by default Greptile's failed check is not counted and its latest score is read", { concurrency: false }, () => {
+  const { checks, failedChecks, reviewBotScore } = stateOf(GREPTILE_FAILED)
+  assert.deepEqual([checks, failedChecks, reviewBotScore], ['passed', [], 2])
+})
+
+test('in a repo with no review bot every failed check is counted and no score is read', { concurrency: false }, () => {
+  const { checks, failedChecks, reviewBotScore } = stateOf(GREPTILE_FAILED, NO_BOT)
+  assert.deepEqual([checks, failedChecks, reviewBotScore], ['failed', ['Greptile Review'], null])
+})
+
+test('a PR the review bot has not scored has no score', { concurrency: false }, () => {
+  assert.equal(stateOf({}).reviewBotScore, null)
+  assert.equal(stateOf({ comments: { nodes: [{ id: 'c', ...by('greptile-apps'), body: 'Looking at this now.' }] } }).reviewBotScore, null)
+})
+
+test("another review is asked for with the review bot's own comment", { concurrency: false }, () => {
+  const { workshop, posted, restore } = workshopWithGitHubResponse({})
+  try {
+    workshop.requestReview(8)
+    assert.deepEqual(posted(), [['pr', 'comment', '8', '-R', 'owner/app', '--body', '@greptile review this']])
+  } finally {
+    restore()
+  }
+})
+
+test('a repo with no review bot cannot be asked to review again', { concurrency: false }, () => {
+  const { workshop, restore } = workshopWithGitHubResponse({}, NO_BOT)
+  try {
+    assert.throws(() => workshop.requestReview(8), /no review bot/)
   } finally {
     restore()
   }
@@ -337,7 +416,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       steps.push('evidence published')
       return evidence.shift() ?? null
     },
-    pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], greptileScore: null, items: [], ...(github.length > 1 ? github.shift() : github[0]) }),
+    pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [], ...(github.length > 1 ? github.shift() : github[0]) }),
     answerReview: async (_worktree, prompt) => {
       reviewPrompts.push(prompt)
       const action = options.answerAction ?? 'fixed'
@@ -786,7 +865,7 @@ test('an approved PR with a failing check gets the check fixed instead of being 
 })
 
 test("a bot's finding is fixed, pushed, answered in its thread, resolved, and reviewed again when the score was low", async () => {
-  const { repo, report, did, replies, reviewPrompts } = await buildPr({ github: [{ items: [BOT_THREAD], greptileScore: 0 }, { approved: true }] })
+  const { repo, report, did, replies, reviewPrompts } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 0 }, { approved: true }] })
   assert.match(reviewPrompts[0], /\*\*R1\*\* \[bot\] `App.swift:9`\n  > greptile-apps: this breaks a repo rule/)
   assert.deepEqual(replies, [{ id: 'T1', body: 'reply to R1', resolved: true }])
   assert.deepEqual(did, { pushed: 1, reReviews: 1, merged: 1, mergedHeads: ['fix-1'], waits: 0, evidencePosts: 1, discarded: { worktree: repo, branch: 'factory/001-first/pr-1', base: 'feature/x' } })
@@ -800,13 +879,15 @@ test('a review round is marked as started before the bot works on it, and its ou
   assert.equal((world.store.artifact(round.artifactId) as PrReport).review?.rounds.length, 1)
 })
 
-test('no second review is asked for when the score was four or more', async () => {
-  const { did } = await buildPr({ github: [{ items: [BOT_THREAD], greptileScore: 4 }, { approved: true }] })
-  assert.deepEqual([did.pushed, did.reReviews], [1, 0])
-})
+for (const [score, reReviews] of [[2, 1], [4, 0], [null, 0]] as const) {
+  test(`a pushed round with a review bot score of ${score ?? 'none'} asks for ${reReviews ? 'another' : 'no other'} review`, async () => {
+    const { did } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: score }, { approved: true }] })
+    assert.deepEqual([did.pushed, did.reReviews], [1, reReviews])
+  })
+}
 
 test("the owner's question is answered in the thread with no push, and the thread is left for the owner", async () => {
-  const { did, replies } = await buildPr({ github: [{ items: [OWNER_THREAD], greptileScore: 0 }, { state: 'closed' }], answerAction: 'answered' })
+  const { did, replies } = await buildPr({ github: [{ items: [OWNER_THREAD], reviewBotScore: 0 }, { state: 'closed' }], answerAction: 'answered' })
   assert.deepEqual(replies, [{ id: 'T2', body: 'reply to R1', resolved: false }])
   assert.deepEqual([did.pushed, did.reReviews], [0, 0])
 })
@@ -972,7 +1053,7 @@ test('refuses before a review round when the disk is nearly full', async (t) => 
   world.freeSpace = () => 2 * GB
   let answered = false
   const workshop = {
-    pullRequestState: () => ({ state: 'open', head: 'abc', approved: false, conflicts: false, checks: 'passed', failedChecks: [], greptileScore: null, items: [{ id: 'c1', kind: 'comment', latest: 'c1', fromOwner: false, text: 'please change' }] }),
+    pullRequestState: () => ({ state: 'open', head: 'abc', approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [{ id: 'c1', kind: 'comment', latest: 'c1', fromOwner: false, text: 'please change' }] }),
     evidenceStamp: () => 'same',
     answerReview: async () => { answered = true; return { summary: '', replies: [], checks: [], blockers: [] } },
   } as unknown as Workshop
@@ -991,7 +1072,7 @@ test('a nearly full disk does not stop an approved PR from merging and answering
   let merged = false
   let answered = false
   const workshop = {
-    pullRequestState: () => ({ state: 'open', head: 'abc', approved: true, conflicts: false, checks: 'passed', failedChecks: [], greptileScore: null, items: [{ id: 'q1', kind: 'comment', latest: 'q1', fromOwner: true, text: 'why this way?' }] }),
+    pullRequestState: () => ({ state: 'open', head: 'abc', approved: true, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [{ id: 'q1', kind: 'comment', latest: 'q1', fromOwner: true, text: 'why this way?' }] }),
     acknowledge: () => {},
     merge: () => { merged = true },
     answerReview: async () => { answered = true; return { summary: '', replies: [{ id: 'R1', action: 'answered' as const, reply: 'because' }], checks: [], blockers: [] } },
@@ -1022,8 +1103,8 @@ function cliSetup(branches: string[], prepare: (clone: string) => void = () => {
   for (const branch of branches) execFileSync('git', ['-C', clone, 'push', 'origin', `HEAD:refs/heads/${branch}`])
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-home-'))
   const bin = path.resolve(import.meta.dirname, '..', 'bin', 'factory.ts')
-  const build = (...args: string[]) => spawnSync('node', [bin, 'build', clone, ...args], { encoding: 'utf8', env: { ...process.env, FACTORY_HOME: home } })
-  return { clone, home, build }
+  const run = (command: string, ...args: string[]) => spawnSync('node', [bin, command, clone, ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, FACTORY_HOME: home } })
+  return { clone, home, build: (...args: string[]) => run('build', ...args), status: () => run('status') }
 }
 
 test('the build command runs the whole startup path and exits 0 when there is nothing to build', () => {
@@ -1052,6 +1133,64 @@ test('a build with no --base resumes the design in progress on its base', () => 
   assert.equal(result.status, 2, result.stderr)
   assert.match(result.stderr, /already in progress: 001-first on main\./)
   assert.equal(JSON.parse(result.stdout).base, 'main')
+})
+
+// Two designs, the first with a finished plan, under a config with a mistyped key.
+function withMistypedConfig(clone: string) {
+  addDesign(clone, '001-first', true)
+  addDesign(clone, '002-second', false)
+  fs.writeFileSync(path.join(clone, 'factory', 'config.json'), '{ "aprover": "someone" }')
+}
+const MISTYPED = /factory\/config\.json: unknown key "aprover"/
+
+test("a mistyped key in the base branch's config stops the build before a design is claimed", () => {
+  const { clone, home, build } = cliSetup(['main'], withMistypedConfig)
+  // The owner's own checkout is fine: the config that counts is the one on the fetched base.
+  fs.rmSync(path.join(clone, 'factory', 'config.json'))
+  const result = build('--base', 'main')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, MISTYPED)
+  assert.equal(diskStore(home).claimFor('owner/app'), null)
+})
+
+test("a build merges on the approval of the approver named in the base branch's config", () => {
+  const { clone, home, build } = cliSetup(['main'], (repo) => {
+    addDesign(repo, '001-first', true)
+    fs.writeFileSync(path.join(repo, 'factory', 'config.json'), '{ "approver": "someone" }')
+  })
+  // The owner's own checkout says otherwise: only the config on the fetched base counts.
+  fs.rmSync(path.join(clone, 'factory', 'config.json'))
+  const store = diskStore(home)
+  store.claim({ repo: 'owner/app', design: '001-first', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: 'run' })
+  const worktree = path.join(home, 'worktrees', 'owner__app', 'factory__001-first__pr-1')
+  store.savePrReport('owner/app', { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' }, gate: { state: 'clean', rounds: [], problems: [] } } as unknown as PrReport)
+  const approval = { id: 'r', ...by('someone'), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
+  const { posted, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
+  try {
+    const result = build('--base', 'main', '--one-design')
+    assert.deepEqual(posted(), [['pr', 'merge', '7', '-R', 'owner/app', '--merge', '--match-head-commit', 'abc']], result.stderr)
+    assert.match(result.stdout, /all PRs merged/)
+  } finally {
+    restore()
+  }
+})
+
+test('status lists a mistyped key in the config as a reason no design can be built', () => {
+  const { status } = cliSetup(['main'], withMistypedConfig)
+  const result = status()
+  assert.equal(result.status, 0, result.stderr)
+  const statuses = JSON.parse(result.stdout) as { design: string; buildable: boolean; reasons: string[] }[]
+  assert.deepEqual(statuses.map(({ design, buildable }) => [design, buildable]), [['001-first', false], ['002-second', false]])
+  for (const { reasons } of statuses) assert.match(reasons.at(-1)!, MISTYPED)
+  assert.match(statuses[1].reasons[0], /No finished implementation plan/)
+})
+
+test('status still lists a planned design as buildable when the config is valid', () => {
+  const { status } = cliSetup(['main'], (clone) => {
+    addDesign(clone, '001-first', true)
+    fs.writeFileSync(path.join(clone, 'factory', 'config.json'), '{ "approver": "someone", "reviewBot": null }')
+  })
+  assert.deepEqual(JSON.parse(status().stdout), [{ design: '001-first', buildable: true, reasons: [] }])
 })
 
 test('acquireLock writes this process as the owner when no build holds the lock', () => {
