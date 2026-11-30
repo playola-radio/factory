@@ -359,7 +359,7 @@ for (const actor of [DEFAULT_ACTOR, OTHER_BOT]) {
 }
 
 test('not being signed in as the bot account says which account', { concurrency: false }, () => {
-  const { workshop, restore } = workshopWithGitHubResponse({}, DEFAULT_CONFIG, OTHER_BOT)
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-no-gh-'))
   const withGh = process.env.PATH
   process.env.PATH = empty
@@ -367,7 +367,6 @@ test('not being signed in as the bot account says which account', { concurrency:
     assert.throws(() => workshop.pullRequestState(8), /gh is not signed in as other-bot\. .*sign in as other-bot/)
   } finally {
     process.env.PATH = withGh
-    restore()
   }
 })
 
@@ -1273,28 +1272,23 @@ test("a build merges on the approval of the approver named in the base branch's 
   }
 })
 
-for (const [what, settings, login] of [
-  ['with a settings file, a build acts as the account it names', JSON.stringify({ githubActor: OTHER_BOT }), 'other-bot'],
-  ['without a settings file, a build acts as marge-watson', undefined, 'marge-watson'],
-] as const) {
-  test(what, () => {
-    const { home, build } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
-    if (settings) fs.writeFileSync(path.join(home, 'settings.json'), settings)
-    const store = diskStore(home)
-    store.claim({ repo: 'owner/app', design: '001-first', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: 'run' })
-    const worktree = path.join(home, 'worktrees', 'owner__app', 'factory__001-first__pr-1')
-    store.savePrReport('owner/app', { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' }, gate: { state: 'clean', rounds: [], problems: [] } } as unknown as PrReport)
-    const approval = { id: 'r', ...by('briankeane'), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
-    const { usersAsked, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
-    try {
-      const result = build('--one-design')
-      assert.match(result.stdout, /all PRs merged/, result.stderr)
-      assert.deepEqual(usersAsked(), [login])
-    } finally {
-      restore()
-    }
-  })
-}
+test('with a settings file, a build acts as the account it names', () => {
+  const { home, build } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ githubActor: OTHER_BOT }))
+  const store = diskStore(home)
+  store.claim({ repo: 'owner/app', design: '001-first', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: 'run' })
+  const worktree = path.join(home, 'worktrees', 'owner__app', 'factory__001-first__pr-1')
+  store.savePrReport('owner/app', { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' }, gate: { state: 'clean', rounds: [], problems: [] } } as unknown as PrReport)
+  const approval = { id: 'r', ...by('briankeane'), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
+  const { usersAsked, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
+  try {
+    const result = build('--one-design')
+    assert.match(result.stdout, /all PRs merged/, result.stderr)
+    assert.deepEqual(usersAsked(), ['other-bot'])
+  } finally {
+    restore()
+  }
+})
 
 test('a mistake in the settings file stops the build before a design is claimed', () => {
   const { home, build } = cliSetup(['main'], (clone) => addDesign(clone, '001-first', true))

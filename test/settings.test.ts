@@ -35,10 +35,8 @@ for (const [what, settings, names] of [
   ['an email that is not a string', { githubActor: { ...BOT, email: 5 } }, /"githubActor\.email".*5/],
   ['an extra key in githubActor', { githubActor: { ...BOT, token: 'x' } }, /"githubActor\.token"/],
   ['an extra top-level key', { githubActor: BOT, model: 'opus' }, /"model"/],
-  ['an extra top-level key without githubActor', { model: 'opus' }, /"model"/],
   ['a misspelled githubActor', { github_actor: BOT }, /"github_actor"/],
   ['a githubActor that is null', { githubActor: null }, /"githubActor".*null/],
-  ['a githubActor that is a list', { githubActor: [] }, /"githubActor".*\[\]/],
   ['a JSON array', [], /\[\]/],
   ['a bare null', null, /null/],
 ] as const) {

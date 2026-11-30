@@ -114,7 +114,6 @@ const REVIEW_TIMEOUT_MS = 20 * 60 * 1000
 const schema = (name: string) => path.join(import.meta.dirname, '..', 'schemas', `${name}.json`)
 
 const POLL_MS = 2 * 60 * 1000
-const actorEnv = ({ name, email }: GithubActor) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email })
 
 function actorToken({ login }: GithubActor): string {
   try {
@@ -123,9 +122,6 @@ function actorToken({ login }: GithubActor): string {
     throw new Error(`gh is not signed in as ${login}. Run: gh auth login, sign in as ${login}, then gh auth switch to go back to your own account.`)
   }
 }
-
-const optionsAs = (actor: GithubActor, cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: actorToken(actor) } })
-const ghAs = (actor: GithubActor, ...args: string[]) => execFileSync('gh', args, optionsAs(actor, process.cwd())).trim()
 
 // A GitHub/git failure worth retrying: a transient server, network, or rate-limit blip, never a 4xx or a real
 // error. A one-off HTTP 504 on a read used to abort a whole build and park the repo (see the 2026-11-29 spec).
@@ -173,9 +169,9 @@ export function baseView(repo: string, worktreesDir: string, base: string): stri
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
 
 export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig, actor: GithubActor): Workshop {
-  const actorGitEnv = actorEnv(actor)
-  const asActor = (cwd: string) => optionsAs(actor, cwd)
-  const gh = (...args: string[]) => ghAs(actor, ...args)
+  const actorGitEnv = { GIT_AUTHOR_NAME: actor.name, GIT_AUTHOR_EMAIL: actor.email, GIT_COMMITTER_NAME: actor.name, GIT_COMMITTER_EMAIL: actor.email }
+  const asActor = (cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: actorToken(actor) } })
+  const gh = (...args: string[]) => execFileSync('gh', args, asActor(process.cwd())).trim()
   const ghRead = (...args: string[]) => retryTransient(() => gh(...args))
   const writer = (schemaName: string, cwd: string, prompt: string, step: string) => {
     const tmpdir = scratchDir(worktreesDir, cwd)
