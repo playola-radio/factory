@@ -31,13 +31,14 @@ This links `factory` into `~/.local/bin` and the skills under `skills/` into `~/
 ## Use
 
 ```bash
-factory status <repo-path>     # which designs are ready to build
-factory finalize <repo-path>   # check and finish a design's implementation plan
-factory build <repo-path>      # build the next design into PRs
-factory abandon <repo-path>    # give up the design in progress
+factory status <repo-path>                     # which designs are ready to build
+factory finalize <repo-path>                   # check and finish a design's implementation plan
+factory build <repo-path> --base <branch>      # build the next design into PRs
+factory abandon <repo-path>                    # give up the design in progress
 ```
 
-Run `factory` with no arguments for the full usage. Tests: `npm test`.
+`factory build` needs `--base` unless a build is already in progress, which carries on with its own base. Run
+`factory` with no arguments for the full usage. Tests: `npm test`.
 
 ## Demo environment
 
@@ -53,28 +54,31 @@ LLM, a GitHub App, another company's API), that PR also ships a local stand-in f
 
 ## Disk space
 
-`factory build` needs room to work — one two-PR iOS design can use 45–50 GB of worktrees and build output.
+`factory build` needs room to work — in a repo with large builds, one design can use tens of GB of worktrees and
+build output.
 Before it claims a design or starts any agent step (implement, a gate round, a review round), it checks the
 free space on the volume holding the factory home (`$FACTORY_HOME`, default `~/.factory`). If less than the
 floor is free, it refuses with a plain message saying how much is free and how much is needed, and exits 1
 (a build that has nothing to build still exits 0, even on a full disk).
 
 The floor is 20 GB by default. Override it with `FACTORY_MIN_FREE_GB`, a number of binary gigabytes (1024³
-bytes), e.g. `FACTORY_MIN_FREE_GB=40 factory build <repo-path>`.
+bytes), e.g. `FACTORY_MIN_FREE_GB=40 factory build <repo-path> --base <branch>`.
 
 Under `factory watch`, a non-zero exit pauses that repo until the watcher restarts, so a low-disk refusal
 pauses the repo: free up space, then restart the watcher.
 
-## Reporting to marge
+## Reporting to a report server
 
-`factory watch` also keeps marge's `/factory` page current (contract: marge-web
-`factory/done/002-factory-overview/ApiContract.md`). It pushes to `POST $MARGE_API_URL/v1/factory/sync`
-(default `https://api.marge.playola.fm`) within five seconds of any new event or a repo pausing, and every minute
-otherwise as a heartbeat. Each push carries the status list, every build in flight (and those finished in the
-last day), the design counts from each repo's base view, and the events and PR reports marge has not accepted
-yet. `$FACTORY_HOME/sync.json` marks how far through `events.jsonl` marge has accepted; PR reports wait in
-`$FACTORY_HOME/artifacts/` until a push carrying them is accepted.
+`factory watch` also pushes what it is doing to a report server: the status list, every build in flight (and those
+finished in the last day), the design counts from each repo's base view, and the events and PR reports the server has
+not accepted yet. [docs/reporting.md](docs/reporting.md) is the whole contract, enough to build a report server from.
 
-It needs `FACTORY_REPORT_TOKEN` (from `$FACTORY_HOME/secrets.env`, see `deploy/README.md`). Without it, or with
-`MARGE_API_URL` set empty, the watcher logs once and builds without reporting. A push that fails is logged and
-tried again a minute later; it never stops the watcher or a build.
+It pushes to `POST $FACTORY_REPORT_URL/v1/factory/sync` within five seconds of any new event or a repo pausing, and
+every minute otherwise as a heartbeat. `MARGE_API_URL` is still read when `FACTORY_REPORT_URL` is unset, and with
+neither the address is `https://api.marge.playola.fm`. `$FACTORY_HOME/sync.json` marks how far through
+`events.jsonl` the server has accepted; PR reports wait in `$FACTORY_HOME/artifacts/` until a push carrying them is
+accepted.
+
+It needs `FACTORY_REPORT_TOKEN` (from `$FACTORY_HOME/secrets.env`, see `deploy/README.md`). Without it, or with the
+address set empty, the watcher logs once and builds without reporting. A push that fails is logged and tried again a
+minute later; it never stops the watcher or a build.

@@ -32,13 +32,15 @@ const USAGE = `Usage:
                                   through the review gate (the outside model tries to break it and audits it for excess, the implementer
                                   fixes, three rounds at most), then push it and open its PR as marge-watson and stay with it: fix or answer what reviewers say, merge it once
                                   the owner approves, and go on to the next PR and then the next design (the last PR moves its design to factory/done;
-                                  --one-design stops once the current design is finished); --base is the branch its PRs go into, required unless a build is in progress, which carries on with its own)
+                                  --one-design stops once the current design is finished); --base is the branch its PRs go into, required unless a
+                                  build is in progress, which carries on with its own)
   factory abandon <repo-path>     give up the design in progress so the next build can start
   factory watch [--config <path>] keep a factory build running for every repo in the config (default
                                   $FACTORY_HOME/watch.json), building new designs unattended until stopped with
                                   SIGTERM; a repo whose build exits non-zero is left until the watcher restarts;
                                   reports every change, and a heartbeat each minute, to the report server
-                                  (FACTORY_REPORT_TOKEN turns it on; FACTORY_REPORT_URL is the server's address; MARGE_API_URL is still accepted)
+                                  (FACTORY_REPORT_TOKEN turns it on; FACTORY_REPORT_URL is the server's address, with MARGE_API_URL
+                                  still accepted in its place)
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
