@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { demoProjectsUnder, removeDesignWorktrees, removeWorktree, scratchDir } from '../lib/cleanup.ts'
+import { demoProjectsUnder, removeDesignWorktrees, removeWorktree, scratchDir, tearDownDemoStacks } from '../lib/cleanup.ts'
 
 const IDENT = {
   GIT_AUTHOR_NAME: 'Test',
@@ -148,6 +148,12 @@ test('keeps the branch of a worktree whose folder was deleted by hand but still 
 
   assert.deepEqual(result, { removed: [], kept: ['factory/001-x/pr-1'] })
   assert.match(git(repo, 'branch', '--list', 'factory/001-x/pr-1'), /factory\/001-x\/pr-1/)
+})
+
+test('tearDownDemoStacks does not throw when docker is unavailable or nothing matches', () => {
+  // A worktree path no Compose project is rooted in: either docker returns no match, or docker is
+  // absent and the error is swallowed. Either way, teardown is best-effort and must not throw.
+  assert.doesNotThrow(() => tearDownDemoStacks('/tmp/factory-no-such-worktree-xyz'))
 })
 
 test('demoProjectsUnder returns only projects whose working_dir equals the worktree', () => {

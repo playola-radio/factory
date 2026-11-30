@@ -55,8 +55,32 @@ function hasUnpushedCommits(repo: string, branch: string, base: string): boolean
 // base and removal is always safe; otherwise (abandon) it leaves everything in place and returns false if the branch
 // still has commits not on its remote — a squash- or rebase-merged branch would look unpushed, which is why the
 // merged caller skips the check. Removal force-clears build junk and returns true.
+// Best-effort teardown of every demo Docker stack rooted in `worktree`: its containers, networks and named volumes.
+// Run as the worktree is removed, while its compose file still exists. Any docker failure (daemon down, binary absent,
+// one project's teardown failing) is logged and swallowed, so a dead or missing docker never blocks worktree removal.
+export function tearDownDemoStacks(worktree: string): void {
+  try {
+    const ps = execFileSync(
+      'docker',
+      ['ps', '-a', '--format', '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.working_dir"}}'],
+      { encoding: 'utf8' },
+    )
+    for (const project of demoProjectsUnder(worktree, ps)) {
+      try {
+        execFileSync('docker', ['compose', '-p', project, 'down', '--volumes', '--remove-orphans'], { stdio: 'ignore' })
+      } catch (error) {
+        console.error(`demo-stack teardown: failed to remove ${project}: ${(error as Error).message}`)
+      }
+    }
+  } catch (error) {
+    console.error(`demo-stack teardown: could not query docker: ${(error as Error).message}`)
+  }
+}
+
 export function removeWorktree(repo: string, worktreesDir: string, worktree: string, branch: string, base: string, merged = false): boolean {
   if (!merged && hasUnpushedCommits(repo, branch, base)) return false
+  // Tear the worktree's demo Docker stack down before the folder (and its compose file) goes, so it never outlives it.
+  tearDownDemoStacks(worktree)
   if (fs.existsSync(worktree)) git(repo, 'worktree', 'remove', '--force', worktree)
   else gitOk(repo, 'worktree', 'prune')
   gitOk(repo, 'branch', '-D', branch)
