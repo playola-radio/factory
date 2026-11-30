@@ -12,6 +12,21 @@ const gitOk = (dir: string, ...args: string[]) => {
   }
 }
 
+// Given `docker ps -a` output of "<project>\t<working_dir>" lines, the unique Compose project names whose working_dir
+// is exactly `worktree`, first-seen order. Exact match keeps a sibling like "<worktree>-backup" or a nested path from
+// being mistaken for this worktree's own stack, so teardown can never reach another build's containers.
+export function demoProjectsUnder(worktree: string, psOutput: string): string[] {
+  const projects: string[] = []
+  for (const line of psOutput.split('\n')) {
+    const tab = line.indexOf('\t')
+    if (tab === -1) continue
+    const project = line.slice(0, tab).trim()
+    if (!project || line.slice(tab + 1) !== worktree) continue
+    if (!projects.includes(project)) projects.push(project)
+  }
+  return projects
+}
+
 // The factory-owned scratch folder for one PR's agents, kept beside the worktree under the factory home but never
 // inside it, so build output there never shows up as uncommitted changes and can be deleted with the worktree.
 export function scratchDir(worktreesDir: string, worktree: string): string {

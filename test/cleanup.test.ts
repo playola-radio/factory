@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { removeDesignWorktrees, removeWorktree, scratchDir } from '../lib/cleanup.ts'
+import { demoProjectsUnder, removeDesignWorktrees, removeWorktree, scratchDir } from '../lib/cleanup.ts'
 
 const IDENT = {
   GIT_AUTHOR_NAME: 'Test',
@@ -148,6 +148,34 @@ test('keeps the branch of a worktree whose folder was deleted by hand but still 
 
   assert.deepEqual(result, { removed: [], kept: ['factory/001-x/pr-1'] })
   assert.match(git(repo, 'branch', '--list', 'factory/001-x/pr-1'), /factory\/001-x\/pr-1/)
+})
+
+test('demoProjectsUnder returns only projects whose working_dir equals the worktree', () => {
+  const wt = '/wt/factory__001-x__pr-1'
+  const ps = [
+    `playola-factory__001-x__pr-1\t${wt}`,
+    `playola-demo\t${wt}`,
+    `other-project\t/wt/factory__002-y__pr-1`,
+  ].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), ['playola-factory__001-x__pr-1', 'playola-demo'])
+})
+
+test('demoProjectsUnder dedupes a project that spans several containers', () => {
+  const wt = '/wt/a'
+  const ps = [`p\t${wt}`, `p\t${wt}`, `p\t${wt}`].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), ['p'])
+})
+
+test('demoProjectsUnder ignores paths that only share a prefix', () => {
+  const wt = '/wt/a'
+  const ps = [`backup\t${wt}-backup`, `child\t${wt}/sub`, `sib\t/wt/b`].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), [])
+})
+
+test('demoProjectsUnder ignores blank and malformed lines and empty project names', () => {
+  const wt = '/wt/a'
+  const ps = ['', 'no-tab-here', `\t${wt}`, `  \t${wt}`, `good\t${wt}`].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), ['good'])
 })
 
 test('scratchDir is a per-worktree folder under the worktrees dir, outside the worktree itself', () => {
