@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 
 import { DEFAULT_MODEL, NO_DELEGATION, OTHER_VENDOR, runAgent } from '../lib/agents.ts'
 import { readDesign } from '../lib/design.ts'
-import { finalizePlan } from '../lib/finalize.ts'
+import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/build.ts'
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
@@ -64,17 +64,26 @@ async function finalize(repoArg: string, numberArg: string | undefined, options:
   const vendor = OTHER_VENDOR[author]
   const reviewer = { vendor, model: options['reviewer-model'] || DEFAULT_MODEL[vendor] }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
-  const runDir = path.join(HOME, 'runs', `${path.basename(repo)}-${design.name}-${stamp}`)
-  const report = await finalizePlan(repo, design, (plan) =>
-    runAgent({
-      ...reviewer,
-      prompt: renderPrompt('review-plan', { ...designValues(design), no_delegation: NO_DELEGATION[vendor], plan }),
-      schemaFile: path.join(SCHEMAS_DIR, 'review.json'),
-      cwd: repo,
-      runDir,
-      step: 'review',
-    }) as Promise<Review>,
+  const runsDir = path.join(HOME, 'runs')
+  const runDir = path.join(runsDir, `${path.basename(repo)}-${design.name}-${stamp}`)
+  const earlier = earlierReviews(runsDir, path.basename(repo), design.name)
+  const values = { ...designValues(design), no_delegation: NO_DELEGATION[vendor], earlier_findings: describeEarlierReviews(earlier) }
+  const report = await finalizePlan(
+    repo,
+    design,
+    (plan) =>
+      runAgent({
+        ...reviewer,
+        prompt: renderPrompt('review-plan', { ...values, plan }),
+        schemaFile: path.join(SCHEMAS_DIR, 'review.json'),
+        cwd: repo,
+        runDir,
+        step: 'review',
+      }) as Promise<Review>,
+    earlier.length,
   )
+  if (report.state === 'review found problems') saveReviewFindings(runDir, report.findings)
+  if (report.state === 'finished') saveReviewFindings(runDir, report.remainingFindings)
   return { ...report, design: design.name, reviewer, runDir }
 }
 

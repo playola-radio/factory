@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { readDesign } from '../lib/design.ts'
-import { finalizePlan } from '../lib/finalize.ts'
+import { earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { checkPlan, parsePlan } from '../lib/plan.ts'
 import { designStatuses } from '../lib/readiness.ts'
 import type { Finding } from '../lib/types.ts'
@@ -49,12 +49,17 @@ function repoWithPlan(planText: string | null) {
   fs.writeFileSync(path.join(dir, 'Design.md'), '![a](screenshots/a--default.png)\n\n## Done when\n\n- [ ] first outcome\n')
   if (planText !== null) fs.writeFileSync(path.join(dir, 'ImplementationPlan.md'), planText)
   let reviews = 0
-  const finalize = (findings: Finding[] = [], duringReview = () => {}) =>
-    finalizePlan(repo, readDesign(repo, '001'), async () => {
-      reviews++
-      duringReview()
-      return { findings }
-    })
+  const finalize = (findings: Finding[] = [], duringReview = () => {}, earlierRounds = 0) =>
+    finalizePlan(
+      repo,
+      readDesign(repo, '001'),
+      async () => {
+        reviews++
+        duringReview()
+        return { findings }
+      },
+      earlierRounds,
+    )
   return { repo, dir, finalize, reviews: () => reviews, buildable: () => designStatuses(repo)[0].buildable }
 }
 const finding = (severity: Finding['severity']): Finding => ({ severity, where: 'PR 1', problem: 'p', fix: 'f' })
@@ -91,6 +96,43 @@ test('a blocking finding leaves the design not buildable', async () => {
   const { finalize, buildable } = repoWithPlan(HAND_WRITTEN)
   assert.equal((await finalize([finding('P2')])).state, 'review found problems')
   assert.equal(buildable(), false)
+})
+
+test('after two earlier rounds a P2 no longer blocks; it is left for the owner', async () => {
+  const { finalize, buildable } = repoWithPlan(HAND_WRITTEN)
+  assert.deepEqual(await finalize([finding('P2')], undefined, 2), {
+    state: 'finished',
+    remainingFindings: [finding('P2')],
+  })
+  assert.equal(buildable(), true)
+})
+
+test('after two earlier rounds a P1 still blocks', async () => {
+  const { finalize, buildable } = repoWithPlan(HAND_WRITTEN)
+  assert.equal((await finalize([finding('P1')], undefined, 2)).state, 'review found problems')
+  assert.equal(buildable(), false)
+})
+
+test('after one earlier round a P2 still blocks', async () => {
+  const { finalize } = repoWithPlan(HAND_WRITTEN)
+  assert.equal((await finalize([finding('P2')], undefined, 1)).state, 'review found problems')
+})
+
+test('earlier reviews are the findings saved by this design\'s finished reviews, oldest first', () => {
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-runs-'))
+  saveReviewFindings(path.join(runs, 'app-001-example-20261102T000000'), [finding('P2')])
+  saveReviewFindings(path.join(runs, 'app-001-example-20261101T000000'), [finding('P1')])
+  saveReviewFindings(path.join(runs, 'app-001-example-build'), [finding('P3')])
+  saveReviewFindings(path.join(runs, 'app-002-other-20261101T000000'), [finding('P3')])
+  saveReviewFindings(path.join(runs, 'other-001-example-20261101T000000'), [finding('P3')])
+  const interrupted = path.join(runs, 'app-001-example-20261103T000000', 'traces')
+  fs.mkdirSync(interrupted, { recursive: true })
+  fs.writeFileSync(path.join(interrupted, 'review.last-message.json'), '{"find')
+  assert.deepEqual(earlierReviews(runs, 'app', '001-example'), [[finding('P1')], [finding('P2')]])
+})
+
+test('earlier reviews are empty when no run has happened yet', () => {
+  assert.deepEqual(earlierReviews(path.join(os.tmpdir(), 'factory-no-runs-here'), 'app', '001-example'), [])
 })
 
 test('a missing plan is reported without paying for a review', async () => {

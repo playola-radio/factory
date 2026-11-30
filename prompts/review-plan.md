@@ -21,9 +21,17 @@ Severity:
 
 - `P1`: the plan would build the wrong thing, or cannot be built as written.
 - `P2`: following the plan as written would likely produce something visibly wrong, lost or broken in normal use, and neither the design, the screenshots nor the existing code settles it.
-- `P3`: everything else: rare timing cases, failures that are loud and harmless, wording or styling a screenshot already shows, and detail a competent implementer would settle from the code. Still report them, since they are listed for the owner, but they do not block.
+- `P3`: everything else: rare timing cases, failures that are loud and harmless, wording or styling a screenshot already shows, and detail a competent implementer would settle from the code. Still report them, since they are listed for the owner, but they do not block. A missing or weak test is `P3` unless the gap hides a `P1` or `P2` problem the plan would otherwise ship.
+
+Do not raise a finding from an earlier round again unless the plan below still has that problem.
 
 For each finding give `where` (PR number and step, or design file), `problem`, and the `fix`. Report only what you verified in the design or the code. An empty list is a claim that the plan is right; make it only if it is true.
+
+## Findings from earlier rounds
+
+The plan has been revised since each of these.
+
+{{earlier_findings}}
 
 ## The plan
 
