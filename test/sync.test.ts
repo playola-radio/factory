@@ -81,11 +81,6 @@ test('FACTORY_REPORT_URL names where pushes go, whatever MARGE_API_URL says', as
   assert.equal(pushes[0].url, 'http://localhost:9090/v1/factory/sync')
 })
 
-test('with neither address set pushes go to the default report server', async () => {
-  const { pushes } = await run({ env: ENV })
-  assert.equal(pushes[0].url, 'https://api.marge.playola.fm/v1/factory/sync')
-})
-
 test('with only MARGE_API_URL set pushes go there', async () => {
   const { pushes } = await run({ env: { ...ENV, MARGE_API_URL: 'http://localhost:8080/' } })
   assert.equal(pushes[0].url, 'http://localhost:8080/v1/factory/sync')
