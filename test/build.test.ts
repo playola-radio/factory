@@ -193,8 +193,8 @@ function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, a
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
   const gh = path.join(bin, 'gh')
   fs.writeFileSync(gh, `#!/usr/bin/env node
-require('node:fs').appendFileSync(require('node:path').join(__dirname, 'calls'), JSON.stringify(process.argv.slice(2)) + '\\n')
-if (process.argv[2] === 'auth') process.stdout.write('token')
+require('node:fs').appendFileSync(require('node:path').join(__dirname, 'calls'), JSON.stringify({ args: process.argv.slice(2), token: process.env.GH_TOKEN }) + '\\n')
+if (process.argv[2] === 'auth') process.stdout.write('token-of-' + process.argv[process.argv.indexOf('--user') + 1])
 else process.stdout.write(process.env.FACTORY_GH_RESPONSE)
 `)
   fs.chmodSync(gh, 0o755)
@@ -203,12 +203,14 @@ else process.stdout.write(process.env.FACTORY_GH_RESPONSE)
   process.env.PATH = `${bin}:${previousPath}`
   process.env.FACTORY_GH_RESPONSE = JSON.stringify(response)
   const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', config, actor)
-  const calls = () => fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[])
+  const calls = () => fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { args: string[]; token?: string })
   return {
     workshop,
-    posted: () => calls().filter((args) => args[0] === 'pr'),
+    posted: () => calls().map(({ args }) => args).filter((args) => args[0] === 'pr'),
     // The accounts gh was asked for a token of.
-    usersAsked: () => [...new Set(calls().filter((args) => args[0] === 'auth').map((args) => args[args.indexOf('--user') + 1]))],
+    usersAsked: () => [...new Set(calls().filter(({ args }) => args[0] === 'auth').map(({ args }) => args[args.indexOf('--user') + 1]))],
+    // The tokens every other gh call was made with.
+    tokensUsed: () => [...new Set(calls().filter(({ args }) => args[0] !== 'auth').map(({ token }) => token))],
     restore() {
       process.env.PATH = previousPath
       if (previousResponse === undefined) delete process.env.FACTORY_GH_RESPONSE
@@ -347,11 +349,13 @@ test("a login's case does not matter when the factory looks for its own comments
 })
 
 for (const actor of [DEFAULT_ACTOR, OTHER_BOT]) {
-  test(`acting as ${actor.login}, gh is asked for that account's token`, { concurrency: false }, () => {
-    const { workshop, usersAsked, restore } = workshopWithGitHubResponse(githubResponse(), DEFAULT_CONFIG, actor)
+  test(`acting as ${actor.login}, every gh call uses that account's token`, { concurrency: false }, () => {
+    const { workshop, usersAsked, tokensUsed, restore } = workshopWithGitHubResponse(githubResponse(), DEFAULT_CONFIG, actor)
     try {
       workshop.pullRequestState(8)
+      workshop.requestReview(8)
       assert.deepEqual(usersAsked(), [actor.login])
+      assert.deepEqual(tokensUsed(), [`token-of-${actor.login}`])
     } finally {
       restore()
     }
@@ -1280,11 +1284,12 @@ test('with a settings file, a build acts as the account it names', () => {
   const worktree = path.join(home, 'worktrees', 'owner__app', 'factory__001-first__pr-1')
   store.savePrReport('owner/app', { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' }, gate: { state: 'clean', rounds: [], problems: [] } } as unknown as PrReport)
   const approval = { id: 'r', ...by('briankeane'), state: 'APPROVED', body: '', commit: { oid: 'abc' } }
-  const { usersAsked, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
+  const { usersAsked, tokensUsed, restore } = workshopWithGitHubResponse(githubResponse({ reviews: { nodes: [approval] } }))
   try {
     const result = build('--one-design')
     assert.match(result.stdout, /all PRs merged/, result.stderr)
     assert.deepEqual(usersAsked(), ['other-bot'])
+    assert.deepEqual(tokensUsed(), ['token-of-other-bot'])
   } finally {
     restore()
   }
