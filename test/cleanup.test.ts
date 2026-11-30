@@ -150,38 +150,65 @@ test('keeps the branch of a worktree whose folder was deleted by hand but still 
   assert.match(git(repo, 'branch', '--list', 'factory/001-x/pr-1'), /factory\/001-x\/pr-1/)
 })
 
-test('tearDownDemoStacks does not throw when docker is unavailable or nothing matches', () => {
-  // A worktree path no Compose project is rooted in: either docker returns no match, or docker is
-  // absent and the error is swallowed. Either way, teardown is best-effort and must not throw.
-  assert.doesNotThrow(() => tearDownDemoStacks('/tmp/factory-no-such-worktree-xyz'))
+test('tearDownDemoStacks tears down each matched project, pins its compose file, and continues past one failure', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-td-'))
+  const cf = path.join(wt, 'docker-compose.yml')
+  const calls: string[][] = []
+  const run = (args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'ps') return `p1\t${wt}\t${cf}\np2\t${wt}\t${cf}`
+    if (args.includes('p1')) throw new Error('down failed for p1')
+    return ''
+  }
+  assert.doesNotThrow(() => tearDownDemoStacks(wt, run))
+  const downs = calls.filter((a) => a[0] === 'compose')
+  // Both projects attempted even though the first threw.
+  assert.deepEqual(
+    downs.map((a) => a[a.indexOf('-p') + 1]),
+    ['p1', 'p2'],
+  )
+  // The recorded compose file is pinned with -f, and volumes are removed.
+  assert.ok(downs[0].includes('-f') && downs[0].includes(cf), 'compose file pinned with -f')
+  assert.ok(downs[0].includes('--volumes') && downs[0].includes('down'))
+  fs.rmSync(wt, { recursive: true, force: true })
 })
 
-test('demoProjectsUnder returns only projects whose working_dir equals the worktree', () => {
+test('tearDownDemoStacks swallows a docker query failure and never throws', () => {
+  const run = () => {
+    throw new Error('docker unavailable')
+  }
+  assert.doesNotThrow(() => tearDownDemoStacks('/tmp/factory-no-such-worktree-xyz', run))
+})
+
+test('demoProjectsUnder returns the matching projects with their recorded compose files', () => {
   const wt = '/wt/factory__001-x__pr-1'
   const ps = [
-    `playola-factory__001-x__pr-1\t${wt}`,
-    `playola-demo\t${wt}`,
-    `other-project\t/wt/factory__002-y__pr-1`,
+    `playola-factory__001-x__pr-1\t${wt}\t${wt}/docker-compose.yml`,
+    `playola-demo\t${wt}\t${wt}/a.yml,${wt}/b.yml`,
+    `other-project\t/wt/factory__002-y__pr-1\t/wt/factory__002-y__pr-1/docker-compose.yml`,
   ].join('\n')
-  assert.deepEqual(demoProjectsUnder(wt, ps), ['playola-factory__001-x__pr-1', 'playola-demo'])
+  assert.deepEqual(demoProjectsUnder(wt, ps), [
+    { project: 'playola-factory__001-x__pr-1', configFiles: [`${wt}/docker-compose.yml`] },
+    { project: 'playola-demo', configFiles: [`${wt}/a.yml`, `${wt}/b.yml`] },
+  ])
 })
 
 test('demoProjectsUnder dedupes a project that spans several containers', () => {
   const wt = '/wt/a'
-  const ps = [`p\t${wt}`, `p\t${wt}`, `p\t${wt}`].join('\n')
-  assert.deepEqual(demoProjectsUnder(wt, ps), ['p'])
+  const ps = [`p\t${wt}\t${wt}/c.yml`, `p\t${wt}\t${wt}/c.yml`, `p\t${wt}\t${wt}/c.yml`].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), [{ project: 'p', configFiles: [`${wt}/c.yml`] }])
 })
 
 test('demoProjectsUnder ignores paths that only share a prefix', () => {
   const wt = '/wt/a'
-  const ps = [`backup\t${wt}-backup`, `child\t${wt}/sub`, `sib\t/wt/b`].join('\n')
+  const ps = [`backup\t${wt}-backup\t${wt}-backup/c.yml`, `child\t${wt}/sub\t${wt}/sub/c.yml`, `sib\t/wt/b\t/wt/b/c.yml`].join('\n')
   assert.deepEqual(demoProjectsUnder(wt, ps), [])
 })
 
 test('demoProjectsUnder ignores blank and malformed lines and empty project names', () => {
   const wt = '/wt/a'
-  const ps = ['', 'no-tab-here', `\t${wt}`, `  \t${wt}`, `good\t${wt}`].join('\n')
-  assert.deepEqual(demoProjectsUnder(wt, ps), ['good'])
+  const ps = ['', 'no-tab-here', `\t${wt}\t${wt}/c.yml`, `  \t${wt}\t${wt}/c.yml`, `good\t${wt}\t${wt}/c.yml`].join('\n')
+  assert.deepEqual(demoProjectsUnder(wt, ps), [{ project: 'good', configFiles: [`${wt}/c.yml`] }])
 })
 
 test('demoProjectsUnder matches a symlinked worktree against the real working_dir when given a normalizer', () => {
@@ -192,7 +219,7 @@ test('demoProjectsUnder matches a symlinked worktree against the real working_di
   fs.mkdirSync(real)
   const link = path.join(root, 'link')
   fs.symlinkSync(real, link)
-  const ps = `proj\t${real}` // docker recorded the real path; caller holds the symlinked spelling
+  const ps = `proj\t${real}\t${real}/docker-compose.yml` // docker recorded the real path; caller holds the symlinked spelling
   const realpathOr = (p: string) => {
     try {
       return fs.realpathSync(p)
@@ -201,7 +228,7 @@ test('demoProjectsUnder matches a symlinked worktree against the real working_di
     }
   }
   assert.deepEqual(demoProjectsUnder(link, ps), [], 'identity default misses across a symlink')
-  assert.deepEqual(demoProjectsUnder(link, ps, realpathOr), ['proj'], 'normalizer canonicalizes both sides')
+  assert.deepEqual(demoProjectsUnder(link, ps, realpathOr), [{ project: 'proj', configFiles: [`${real}/docker-compose.yml`] }], 'normalizer canonicalizes both sides')
   fs.rmSync(root, { recursive: true, force: true })
 })
 

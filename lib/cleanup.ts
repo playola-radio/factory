@@ -12,24 +12,46 @@ const gitOk = (dir: string, ...args: string[]) => {
   }
 }
 
-// Given `docker ps -a` output of "<project>\t<working_dir>" lines, the unique Compose project names whose working_dir
-// is exactly `worktree`, first-seen order. Exact match keeps a sibling like "<worktree>-backup" or a nested path from
-// being mistaken for this worktree's own stack, so teardown can never reach another build's containers.
-// `normalize` canonicalizes a path before the exact compare. It defaults to identity (so the match is a plain string
-// equality); the teardown passes a realpath resolver, because the two callers spell the worktree differently — the
-// merge path passes the literal `cd` path docker recorded, the abandon path passes git's symlink-resolved path — and
-// a realpath on both sides makes them meet without giving up prefix-safety.
-export function demoProjectsUnder(worktree: string, psOutput: string, normalize: (p: string) => string = (p) => p): string[] {
-  const target = normalize(worktree)
-  const projects: string[] = []
-  for (const line of psOutput.split('\n')) {
-    const tab = line.indexOf('\t')
-    if (tab === -1) continue
-    const project = line.slice(0, tab).trim()
-    if (!project || normalize(line.slice(tab + 1)) !== target) continue
-    if (!projects.includes(project)) projects.push(project)
+// Bound every docker call in teardown so a hung daemon can't wedge cleanup — and with it the build.pid lock — forever.
+const DOCKER_TIMEOUT_MS = 2 * 60 * 1000
+
+// Runs `docker <args>` and returns stdout. Injected into tearDownDemoStacks so tests drive matched teardowns without a
+// real daemon; the default enforces the timeout above.
+export type DockerRun = (args: string[]) => string
+const realDocker: DockerRun = (args) => execFileSync('docker', args, { encoding: 'utf8', timeout: DOCKER_TIMEOUT_MS })
+
+// realpathSync, or the path unchanged when it cannot be resolved (e.g. already deleted).
+const realpathOr = (p: string) => {
+  try {
+    return fs.realpathSync(p)
+  } catch {
+    return p
   }
-  return projects
+}
+
+// One demo Compose project rooted in a worktree: its name and the compose files docker recorded for it.
+export interface DemoStack {
+  project: string
+  configFiles: string[]
+}
+
+// Given `docker ps -a` output of "<project>\t<working_dir>\t<config_files>" lines (config_files is docker's
+// comma-separated list), the demo stacks whose working_dir is exactly `worktree`, first-seen order, deduped by
+// project. Exact match keeps a sibling like "<worktree>-backup" or a nested path from being mistaken for this
+// worktree's own stack, so teardown can never reach another build's containers. `normalize` canonicalizes a path
+// before the compare (identity by default); the teardown passes a realpath resolver, because the merge path holds the
+// literal `cd` path docker recorded while the abandon path holds git's symlink-resolved path.
+export function demoProjectsUnder(worktree: string, psOutput: string, normalize: (p: string) => string = (p) => p): DemoStack[] {
+  const target = normalize(worktree)
+  const stacks: DemoStack[] = []
+  for (const line of psOutput.split('\n')) {
+    const [project, dir, configs = ''] = line.split('\t')
+    if (!project?.trim() || dir === undefined || normalize(dir) !== target) continue
+    const name = project.trim()
+    if (stacks.some((s) => s.project === name)) continue
+    stacks.push({ project: name, configFiles: configs.split(',').map((f) => f.trim()).filter(Boolean) })
+  }
+  return stacks
 }
 
 // The factory-owned scratch folder for one PR's agents, kept beside the worktree under the factory home but never
@@ -56,32 +78,23 @@ function hasUnpushedCommits(repo: string, branch: string, base: string): boolean
   return !gitOk(repo, 'merge-base', '--is-ancestor', head, against)
 }
 
-// Removes one PR's worktree, its local branch, and its scratch folder. When the PR has merged its work is in the
-// base and removal is always safe; otherwise (abandon) it leaves everything in place and returns false if the branch
-// still has commits not on its remote — a squash- or rebase-merged branch would look unpushed, which is why the
-// merged caller skips the check. Removal force-clears build junk and returns true.
 // Best-effort teardown of every demo Docker stack rooted in `worktree`: its containers, networks and named volumes.
-// Run as the worktree is removed, while its compose file still exists. Any docker failure (daemon down, binary absent,
-// one project's teardown failing) is logged and swallowed, so a dead or missing docker never blocks worktree removal.
-export function tearDownDemoStacks(worktree: string): void {
+// Run as the worktree is removed, while its compose files still exist, and pinned to those files with -f so `down
+// --volumes` uses the stack's own volume definitions rather than whatever compose file happens to sit in the cwd. Any
+// docker failure (daemon down or hung, binary absent, one project's teardown failing) is logged and swallowed, and the
+// bounded timeout on each call keeps a wedged daemon from ever blocking worktree removal.
+export function tearDownDemoStacks(worktree: string, run: DockerRun = realDocker): void {
   try {
-    const ps = execFileSync(
-      'docker',
-      ['ps', '-a', '--format', '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.working_dir"}}'],
-      { encoding: 'utf8' },
-    )
-    // Resolve symlinks on both the worktree and each candidate working_dir, so the abandon path (git-resolved) and
-    // the merge path (docker's literal) both match docker's recorded label. Falls back to the raw path if it is gone.
-    const realpathOr = (p: string) => {
+    const ps = run([
+      'ps',
+      '-a',
+      '--format',
+      '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.working_dir"}}\t{{.Label "com.docker.compose.project.config_files"}}',
+    ])
+    for (const { project, configFiles } of demoProjectsUnder(worktree, ps, realpathOr)) {
+      const files = configFiles.flatMap((f) => ['-f', f])
       try {
-        return fs.realpathSync(p)
-      } catch {
-        return p
-      }
-    }
-    for (const project of demoProjectsUnder(worktree, ps, realpathOr)) {
-      try {
-        execFileSync('docker', ['compose', '-p', project, 'down', '--volumes', '--remove-orphans'], { stdio: 'ignore' })
+        run(['compose', '-p', project, ...files, 'down', '--volumes', '--remove-orphans'])
       } catch (error) {
         console.error(`demo-stack teardown: failed to remove ${project}: ${(error as Error).message}`)
       }
@@ -91,6 +104,10 @@ export function tearDownDemoStacks(worktree: string): void {
   }
 }
 
+// Removes one PR's worktree, its local branch, and its scratch folder. When the PR has merged its work is in the
+// base and removal is always safe; otherwise (abandon) it leaves everything in place and returns false if the branch
+// still has commits not on its remote — a squash- or rebase-merged branch would look unpushed, which is why the
+// merged caller skips the check. Removal force-clears build junk and returns true.
 export function removeWorktree(repo: string, worktreesDir: string, worktree: string, branch: string, base: string, merged = false): boolean {
   if (!merged && hasUnpushedCommits(repo, branch, base)) return false
   // Tear the worktree's demo Docker stack down before the folder (and its compose file) goes, so it never outlives it.
