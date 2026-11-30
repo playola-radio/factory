@@ -184,6 +184,27 @@ test('demoProjectsUnder ignores blank and malformed lines and empty project name
   assert.deepEqual(demoProjectsUnder(wt, ps), ['good'])
 })
 
+test('demoProjectsUnder matches a symlinked worktree against the real working_dir when given a normalizer', () => {
+  // The abandon path passes git's symlink-resolved path while docker records the literal cd path; a realpath
+  // normalizer must canonicalize both so the match still lands. Without it (identity default), it misses.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-wt-symlink-'))
+  const real = path.join(root, 'real')
+  fs.mkdirSync(real)
+  const link = path.join(root, 'link')
+  fs.symlinkSync(real, link)
+  const ps = `proj\t${real}` // docker recorded the real path; caller holds the symlinked spelling
+  const realpathOr = (p: string) => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  assert.deepEqual(demoProjectsUnder(link, ps), [], 'identity default misses across a symlink')
+  assert.deepEqual(demoProjectsUnder(link, ps, realpathOr), ['proj'], 'normalizer canonicalizes both sides')
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
 test('scratchDir is a per-worktree folder under the worktrees dir, outside the worktree itself', () => {
   const worktreesDir = '/home/.factory/worktrees/owner__app'
   const worktree = path.join(worktreesDir, 'factory__001-x__pr-1')

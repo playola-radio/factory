@@ -15,13 +15,18 @@ const gitOk = (dir: string, ...args: string[]) => {
 // Given `docker ps -a` output of "<project>\t<working_dir>" lines, the unique Compose project names whose working_dir
 // is exactly `worktree`, first-seen order. Exact match keeps a sibling like "<worktree>-backup" or a nested path from
 // being mistaken for this worktree's own stack, so teardown can never reach another build's containers.
-export function demoProjectsUnder(worktree: string, psOutput: string): string[] {
+// `normalize` canonicalizes a path before the exact compare. It defaults to identity (so the match is a plain string
+// equality); the teardown passes a realpath resolver, because the two callers spell the worktree differently — the
+// merge path passes the literal `cd` path docker recorded, the abandon path passes git's symlink-resolved path — and
+// a realpath on both sides makes them meet without giving up prefix-safety.
+export function demoProjectsUnder(worktree: string, psOutput: string, normalize: (p: string) => string = (p) => p): string[] {
+  const target = normalize(worktree)
   const projects: string[] = []
   for (const line of psOutput.split('\n')) {
     const tab = line.indexOf('\t')
     if (tab === -1) continue
     const project = line.slice(0, tab).trim()
-    if (!project || line.slice(tab + 1) !== worktree) continue
+    if (!project || normalize(line.slice(tab + 1)) !== target) continue
     if (!projects.includes(project)) projects.push(project)
   }
   return projects
@@ -65,7 +70,16 @@ export function tearDownDemoStacks(worktree: string): void {
       ['ps', '-a', '--format', '{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.working_dir"}}'],
       { encoding: 'utf8' },
     )
-    for (const project of demoProjectsUnder(worktree, ps)) {
+    // Resolve symlinks on both the worktree and each candidate working_dir, so the abandon path (git-resolved) and
+    // the merge path (docker's literal) both match docker's recorded label. Falls back to the raw path if it is gone.
+    const realpathOr = (p: string) => {
+      try {
+        return fs.realpathSync(p)
+      } catch {
+        return p
+      }
+    }
+    for (const project of demoProjectsUnder(worktree, ps, realpathOr)) {
       try {
         execFileSync('docker', ['compose', '-p', project, 'down', '--volumes', '--remove-orphans'], { stdio: 'ignore' })
       } catch (error) {
