@@ -45,14 +45,25 @@ factory abandon <repo-path>                    # give up the design in progress
 A repo can say who approves its pull requests and which review bot it uses in an optional `factory/config.json`:
 
 ```json
-{ "approver": "briankeane", "reviewBot": "greptile" }
+{
+  "approver": "briankeane",
+  "reviewBot": "greptile",
+  "autoMerge": true,
+  "riskFactors": [
+    { "name": "billing", "paths": ["server/billing/**"], "note": "Changes how customers are charged." }
+  ]
+}
 ```
 
 | Key | Value | When left out | Meaning |
 |---|---|---|---|
 | `approver` | a GitHub login, with no spaces | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
 | `reviewBot` | `"greptile"` or `null` | `"greptile"` | The review bot: its failed checks are not counted, and it is asked to review again when a fix is pushed and its score was below 4 out of 5. `null` means the repo has no review bot: every failed check counts and no bot is asked to review again. |
+| `autoMerge` | `true` or `false` | `true` | Whether a low-risk PR merges without the approver's approval (see below). |
+| `riskFactors` | a list of `{ "name", "paths", "note" }`; `note` is optional | `[]` | Kinds of change that are never auto-merged. `paths` are globs matched against the PR's changed files; `note` explains the risk in plain language. A built-in "database migration" factor (`**/migrations/**`) applies to every repo on top of these. |
 | `afterPush` | anything | | Ignored. |
+
+A PR is low-risk when its diff against the base branch touches none of the risk globs (migrations included by default). With `autoMerge` on, a low-risk PR merges without the approver's approval once the review bot scores it 4 or 5, its checks pass, it has no conflicts, and the approver has not engaged with it (approved, requested changes, or left any comment). A repo with `reviewBot: null` never auto-merges, since there is no score.
 
 `factory build` reads the file from the base branch as GitHub has it, so a change takes effect once it is merged,
 from the next time a build starts or resumes. A repo without the file gets both defaults. Any other key or value is
