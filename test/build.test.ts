@@ -1173,7 +1173,6 @@ else if (args[0] === 'pr' && args[1] === 'comment') {
   t.after(() => void (process.env.PATH = previousPath))
   const workshop = realWorkshop('/tmp/repo', 'owner/app', worktrees, path.join(tmp, 'runs'), 'model', DEFAULT_CONFIG, OTHER_BOT)
   return {
-    workshop,
     worktree,
     evidence,
     publish: (changesScreens = true) => workshop.publishEvidence(worktree, 7, changesScreens),
