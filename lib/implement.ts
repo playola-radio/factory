@@ -54,7 +54,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     const body = pullRequestBody(gated, claim.design, pr.number, prs.length)
     const pullRequest = workshop.openPullRequest(gated.worktree, gated.branch, claim.base, pullRequestTitle(pr.title, pr.number, prs.length), body)
     // Posted while the scratch folder holding the recordings still exists; it goes with the worktree once the PR merges.
-    const evidence = workshop.publishEvidence(gated.worktree, pullRequest.number)
+    const evidence = workshop.publishEvidence(gated.worktree, pullRequest.number, pr.screenshots.length > 0)
     const opened = { ...gated, pullRequest, ...(evidence && { evidence }) }
     world.store.savePrReport(claim.repo, opened)
     world.store.record({ repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number, at: world.now(), type: 'pr opened' }, opened)

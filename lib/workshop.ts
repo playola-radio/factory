@@ -6,7 +6,7 @@ import { DEFAULT_MODEL, runAgent } from './agents.ts'
 import { removeWorktree, scratchDir } from './cleanup.ts'
 import { readDesign } from './design.ts'
 import { reasonsNotBuildable } from './readiness.ts'
-import { evidenceDir, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
+import { evidenceDir, evidenceNote, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
 import type { RepoConfig } from './repoConfig.ts'
 import type { GithubActor } from './settings.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
@@ -72,11 +72,13 @@ export interface Workshop {
   // branch is deleted on merge (GitHub keeps the PR by its head ref), so an already-merged PR is recognised when the
   // local store has lost track of it. Carries the title so the caller can tell whether it is still the planned work.
   mergedPullRequest(branch: string, base: string): MergedPullRequest | null
-  // Changes whenever evidence is recorded again.
+  // Changes whenever evidence is recorded again, by the repo's own tooling (its factory/evidence script, or else its
+  // `ux-evidence-publish` Makefile target) or in the scratch folder. Never throws: a script that fails is in the stamp.
   evidenceStamp(worktree: string): string
-  // Runs the repo's own `ux-evidence-publish` target when it has one, and posts the recordings the implementer listed
-  // in its scratch folder's evidence/evidence.json; returns where GitHub hosts those, or null when it listed none.
-  publishEvidence(worktree: string, number: number): PublishedEvidence | null
+  // Publishes what the repo's own tooling recorded, and posts the recordings the implementer listed in its scratch
+  // folder's evidence/evidence.json; returns where GitHub hosts those, or null when none were posted. When neither
+  // shows evidence, or publishing fails, a comment on the PR says so instead. Never throws for an evidence problem.
+  publishEvidence(worktree: string, number: number, changesScreens: boolean): PublishedEvidence | null
   pullRequestState(number: number): PullRequestState
   answerReview(worktree: string, prompt: string, step: string): Promise<ReviewWave>
   push(worktree: string, branch: string): void
@@ -168,6 +170,47 @@ export function baseView(repo: string, worktreesDir: string, base: string): stri
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
 
+const FAILURE_LINES = 20
+
+// The end of what a failed command printed, or the error itself when it printed nothing.
+function failureText(error: unknown): string {
+  const { stdout, stderr, message } = error as { stdout?: string; stderr?: string; message: string }
+  // Errors last, so they are what is kept.
+  const printed = [stdout, stderr].map((text) => (text ?? '').trimEnd()).filter(Boolean).join('\n')
+  return (printed || message).trim().split('\n').slice(-FAILURE_LINES).join('\n')
+}
+
+const evidenceScript = (worktree: string) => path.join(worktree, 'factory', 'evidence')
+
+function isExecutable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// How the repo itself publishes evidence, text that changes whenever it records some, and whether it has recorded any.
+function repoEvidence(worktree: string): { publisher: 'script' | 'make' | null; stamp: string; recorded: boolean } {
+  if (fs.existsSync(evidenceScript(worktree))) {
+    try {
+      const stamp = execFileSync(evidenceScript(worktree), ['stamp'], { cwd: worktree, encoding: 'utf8', stdio: 'pipe' }).trim()
+      return { publisher: 'script', stamp, recorded: stamp !== '' }
+    } catch (error) {
+      return { publisher: 'script', stamp: `stamp failed: ${(error as Error).message.trim()}`, recorded: false }
+    }
+  }
+  const makefile = path.join(worktree, 'Makefile')
+  if (!fs.existsSync(makefile) || !/^ux-evidence-publish:/m.test(fs.readFileSync(makefile, 'utf8'))) return { publisher: null, stamp: '', recorded: false }
+  const artifacts = path.join(worktree, '.qa-artifacts')
+  const results = fs.existsSync(artifacts)
+    ? fs.readdirSync(artifacts).sort().map((id) => path.join(artifacts, id, 'result.json')).filter((file) => fs.existsSync(file)).map((file) => fs.readFileSync(file, 'utf8'))
+    : []
+  const stamp = results.join('\n')
+  return { publisher: 'make', stamp, recorded: stamp !== '' }
+}
+
 export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig, actor: GithubActor): Workshop {
   const actorGitEnv = { GIT_AUTHOR_NAME: actor.name, GIT_AUTHOR_EMAIL: actor.email, GIT_COMMITTER_NAME: actor.name, GIT_COMMITTER_EMAIL: actor.email }
   const asActor = (cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: actorToken(actor) } })
@@ -232,26 +275,50 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const rows = JSON.parse(ghRead('pr', 'list', '-R', repoId, '--head', branch, '--base', base, '--state', 'merged', '--json', 'number,url,title')) as MergedPullRequest[]
       return rows[0] ?? null
     },
-    evidenceStamp(worktree) {
-      const artifacts = path.join(worktree, '.qa-artifacts')
-      const results = fs.existsSync(artifacts)
-        ? fs.readdirSync(artifacts).sort().map((id) => path.join(artifacts, id, 'result.json')).filter((file) => fs.existsSync(file)).map((file) => fs.readFileSync(file, 'utf8'))
-        : []
-      return [...results, evidenceStampOf(evidenceDir(scratchDir(worktreesDir, worktree)))].join('\n')
-    },
-    publishEvidence(worktree, number) {
-      const makefile = path.join(worktree, 'Makefile')
-      if (fs.existsSync(makefile) && /^ux-evidence-publish:/m.test(fs.readFileSync(makefile, 'utf8'))) {
-        execFileSync('make', ['ux-evidence-publish', `PR=${number}`], asActor(worktree))
+    evidenceStamp: (worktree) => [repoEvidence(worktree).stamp, evidenceStampOf(evidenceDir(scratchDir(worktreesDir, worktree)))].join('\n'),
+    publishEvidence(worktree, number, changesScreens) {
+      // Read before publishing, since a publisher may clean up what it uploaded.
+      const repo = repoEvidence(worktree)
+      const failures: string[] = []
+      const runPublisher = (command: string, ...args: string[]) => {
+        let token = ''
+        try {
+          const options = asActor(worktree)
+          token = options.env.GH_TOKEN
+          execFileSync(command, args, options)
+        } catch (error) {
+          // A publisher that traces its commands prints its token, which must not reach the PR.
+          failures.push(token ? failureText(error).replaceAll(token, '***') : failureText(error))
+        }
       }
+      if (repo.publisher === 'script') {
+        if (!isExecutable(evidenceScript(worktree))) failures.push('factory/evidence is not executable')
+        else if (!repo.recorded && repo.stamp !== '') failures.push(`factory/evidence ${repo.stamp}`)
+        else if (repo.recorded) runPublisher(evidenceScript(worktree), 'publish', String(number))
+      } else if (repo.publisher === 'make') runPublisher('make', 'ux-evidence-publish', `PR=${number}`)
+      const repoRecorded = repo.recorded && failures.length === 0
       const dir = evidenceDir(scratchDir(worktreesDir, worktree))
-      return publishEvidenceFiles(dir, (body, attachments) => {
-        const options = asActor(dir)
-        const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
-        const id = /issuecomment-(\d+)/.exec(url)?.[1]
-        if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
-        return { url, body: ghRead('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
-      })
+      let published: PublishedEvidence | null = null
+      try {
+        published = publishEvidenceFiles(dir, (body, attachments) => {
+          const options = asActor(dir)
+          const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
+          const id = /issuecomment-(\d+)/.exec(url)?.[1]
+          if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
+          return { url, body: ghRead('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
+        })
+      } catch (error) {
+        failures.push(failureText(error))
+      }
+      const note = evidenceNote({ posted: published !== null, repoRecorded, changesScreens, failure: failures.length > 0 ? failures.join('\n') : null })
+      if (note !== null) {
+        try {
+          gh('pr', 'comment', String(number), '-R', repoId, '--body', note)
+        } catch (error) {
+          console.error(`could not say on PR ${number} what happened to its evidence: ${failureText(error)}\n${note}`)
+        }
+      }
+      return published
     },
     push(worktree, branch) {
       execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], asActor(worktree))

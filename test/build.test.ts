@@ -445,7 +445,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null> } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null> } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -461,7 +461,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
   const github = [...(options.github ?? [{ approved: true }])]
   const reviewPrompts: string[] = []
   const replies: { id: string; body: string; resolved: boolean }[] = []
-  const did = { pushed: 0, reReviews: 0, merged: 0, mergedHeads: [] as (string | undefined)[], waits: 0, evidencePosts: 0, discarded: null as null | { worktree: string; branch: string; base: string } }
+  const did = { pushed: 0, reReviews: 0, merged: 0, mergedHeads: [] as (string | undefined)[], waits: 0, evidencePosts: 0, changesScreens: [] as boolean[], discarded: null as null | { worktree: string; branch: string; base: string } }
   const steps: string[] = []
   // Each publish finds the next recording; with none left, the PR has no evidence.
   const evidence = [...(options.evidence ?? [])]
@@ -512,9 +512,11 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       return options.merged?.[branch] ?? null
     },
     evidenceStamp: () => (options.reRecords ? String(reviewPrompts.length) : 'same'),
-    publishEvidence: () => {
+    publishEvidence: (worktree, number, changesScreens) => {
       did.evidencePosts += 1
+      did.changesScreens.push(changesScreens)
       steps.push('evidence published')
+      if (options.publish) return options.publish(worktree, number, changesScreens)
       return evidence.shift() ?? null
     },
     pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [], ...(github.length > 1 ? github.shift() : github[0]) }),
@@ -969,7 +971,7 @@ test("a bot's finding is fixed, pushed, answered in its thread, resolved, and re
   const { repo, report, did, replies, reviewPrompts } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 0 }, { approved: true }] })
   assert.match(reviewPrompts[0], /\*\*R1\*\* \[bot\] `App.swift:9`\n  > greptile-apps: this breaks a repo rule/)
   assert.deepEqual(replies, [{ id: 'T1', body: 'reply to R1', resolved: true }])
-  assert.deepEqual(did, { pushed: 1, reReviews: 1, merged: 1, mergedHeads: ['fix-1'], waits: 0, evidencePosts: 1, discarded: { worktree: repo, branch: 'factory/001-first/pr-1', base: 'feature/x' } })
+  assert.deepEqual(did, { pushed: 1, reReviews: 1, merged: 1, mergedHeads: ['fix-1'], waits: 0, evidencePosts: 1, changesScreens: [true], discarded: { worktree: repo, branch: 'factory/001-first/pr-1', base: 'feature/x' } })
   assert.equal(reviewState(report), 'merged')
 })
 
@@ -1119,6 +1121,200 @@ test('evidence recorded again during a fix replaces the addresses kept in the re
   const { report } = await buildPr({ github: [{ items: [OWNER_THREAD] }, { approved: true }], reRecords: true, evidence: [RECORDING, again] })
   assert.deepEqual((report as PrReport).evidence, again)
 })
+
+// The same two PRs, the first changing no screen.
+const FIRST_WITHOUT_SCREENS: DesignOptions = {
+  ...TWO_PRS,
+  prs: [{ ...TWO_PRS.prs![0], screenshots: [] }, { ...TWO_PRS.prs![1], screenshots: TWO_PRS.screenshots! }],
+}
+
+for (const [design, changesScreens] of [[undefined, true], [FIRST_WITHOUT_SCREENS, false]] as const) {
+  test(`evidence recorded again for a PR with ${changesScreens ? '' : 'no '}screenshots is published as one that ${changesScreens ? 'changes' : 'does not change'} a screen`, async () => {
+    const { did } = await buildPr({ design, github: [{ items: [OWNER_THREAD] }, { approved: true }], reRecords: true })
+    assert.deepEqual(did.changesScreens, [changesScreens, changesScreens])
+  })
+}
+
+const NO_SCREENS = '## Evidence\n\nNo screen changes in this PR, so no evidence.'
+const NOT_RECORDED = '## Evidence\n\nThis PR changes a screen, but no evidence was recorded.'
+const FAILED = '## Evidence publishing failed'
+
+// A real workshop over a worktree holding these files, with fake `gh` and `make` commands that log every call.
+// `script` is the body of the worktree's factory/evidence shell script; `make` is the body of the fake make.
+function evidenceSetup(t: import('node:test').TestContext, options: { script?: string; mode?: number; files?: Record<string, string>; make?: string; manifest?: object; gh?: string } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-publish-'))
+  const bin = path.join(tmp, 'bin')
+  const worktrees = path.join(tmp, 'worktrees')
+  const worktree = path.join(worktrees, 'pr-1')
+  const log = path.join(tmp, 'calls')
+  const write = (file: string, text: string, mode = 0o644) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text, { mode })
+  }
+  fs.mkdirSync(worktree, { recursive: true })
+  fs.writeFileSync(log, '')
+  const logged = (name: string) => `#!/bin/sh\necho "${name} $* cwd=$(basename "$PWD") token=$GH_TOKEN" >> '${log}'\n`
+  write(path.join(bin, 'gh'), `#!/usr/bin/env node
+const args = process.argv.slice(2)
+${options.gh ?? ''}
+if (args[0] === 'auth') process.stdout.write('bot-token')
+else if (args[0] === 'pr' && args[1] === 'comment') {
+  require('node:fs').appendFileSync(${JSON.stringify(path.join(tmp, 'comments'))}, JSON.stringify(args[args.indexOf('--body') + 1]) + '\\n')
+  process.stdout.write('https://github.com/owner/app/pull/7#issuecomment-99')
+} else process.stdout.write('https://github.com/user-attachments/assets/a1')
+`, 0o755)
+  write(path.join(bin, 'make'), `${logged('make')}${options.make ?? ''}\n`, 0o755)
+  if (options.script !== undefined) write(path.join(worktree, 'factory', 'evidence'), `${logged('evidence')}${options.script}\n`, options.mode ?? 0o755)
+  for (const [file, text] of Object.entries(options.files ?? {})) write(path.join(worktree, file), text)
+  const evidence = path.join(worktrees, '.scratch', 'pr-1', 'evidence')
+  if (options.manifest) write(path.join(evidence, 'evidence.json'), JSON.stringify(options.manifest))
+  const previousPath = process.env.PATH
+  process.env.PATH = `${bin}:${previousPath}`
+  t.after(() => void (process.env.PATH = previousPath))
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', worktrees, path.join(tmp, 'runs'), 'model', DEFAULT_CONFIG, OTHER_BOT)
+  return {
+    workshop,
+    worktree,
+    evidence,
+    publish: (changesScreens = true) => workshop.publishEvidence(worktree, 7, changesScreens),
+    stamp: () => workshop.evidenceStamp(worktree),
+    calls: () => fs.readFileSync(log, 'utf8').split('\n').filter((line) => line !== ''),
+    published: () => fs.readFileSync(log, 'utf8').split('\n').filter((line) => /^(evidence publish|make) /.test(line)),
+    comments: () => (fs.existsSync(path.join(tmp, 'comments')) ? fs.readFileSync(path.join(tmp, 'comments'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string) : []),
+  }
+}
+
+const script = (publish: string, stamp = 'echo v1') => `case "$1" in stamp) ${stamp} ;; publish) ${publish} ;; esac`
+const ARTIFACT = { '.qa-artifacts/c1/result.json': 'recorded by make' }
+const MAKEFILE = { Makefile: 'ux-evidence-publish:\n\ttrue\n' }
+const DEMO = { files: [{ file: 'demo.mp4', kind: 'functional', caption: 'Saving a show' }] }
+
+test("a repo's own evidence script gives its stamp, and .qa-artifacts is not read", { concurrency: false }, (t) => {
+  const { stamp } = evidenceSetup(t, { script: script('true'), files: { ...MAKEFILE, ...ARTIFACT } })
+  assert.match(stamp(), /v1/)
+  assert.doesNotMatch(stamp(), /recorded by make/)
+})
+
+test("the repo's script is run from the worktree as the bot account, instead of the Makefile, and needs no extra comment", { concurrency: false }, (t) => {
+  const { publish, published, comments } = evidenceSetup(t, { script: script('true'), files: MAKEFILE })
+  assert.equal(publish(), null)
+  assert.deepEqual(published(), ['evidence publish 7 cwd=pr-1 token=bot-token'])
+  assert.deepEqual(comments(), [])
+})
+
+test('a script that removes what it uploaded still counts as having recorded evidence', { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { script: script('rm recording', 'cat recording'), files: { recording: 'v1' } })
+  publish()
+  assert.deepEqual(comments(), [])
+})
+
+test('a publish that fails is reported once with its output, and the build carries on', { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { script: script('echo uploading; echo upload refused >&2; exit 1') })
+  assert.equal(publish(), null)
+  assert.deepEqual(comments(), [`${FAILED}\n\n\`\`\`\nuploading\nupload refused\n\`\`\``])
+})
+
+test("only the end of a long failure is reported, and never the bot account's token", { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { script: script('seq 1 50; echo "upload refused for $GH_TOKEN" >&2; exit 1') })
+  publish()
+  assert.equal(comments()[0], `${FAILED}\n\n\`\`\`\n${Array.from({ length: 19 }, (_, index) => index + 32).join('\n')}\nupload refused for ***\n\`\`\``)
+})
+
+test('a publish that fails silently is reported with the error itself', { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { script: script('exit 1') })
+  assert.equal(publish(), null)
+  assert.equal(comments().length, 1)
+  assert.match(comments()[0], /^## Evidence publishing failed\n\n```\nCommand failed: .*factory\/evidence publish 7\n```$/)
+})
+
+test('an evidence script that is not executable is a publishing failure', { concurrency: false }, (t) => {
+  const { publish, calls, comments } = evidenceSetup(t, { script: script('true'), mode: 0o644 })
+  assert.equal(publish(), null)
+  assert.deepEqual(comments(), [`${FAILED}\n\n\`\`\`\nfactory/evidence is not executable\n\`\`\``])
+  assert.deepEqual(calls(), [])
+})
+
+test('a script with nothing recorded is not asked to publish', { concurrency: false }, (t) => {
+  const { publish, published, comments } = evidenceSetup(t, { script: script('true', 'echo') })
+  assert.equal(publish(), null)
+  assert.deepEqual(published(), [])
+  assert.deepEqual(comments(), [NOT_RECORDED])
+})
+
+test('a stamp that fails is stamped as failed and reported when publishing', { concurrency: false }, (t) => {
+  const { stamp, publish, published, comments } = evidenceSetup(t, { script: script('true', 'echo no recorder >&2; exit 1') })
+  assert.match(stamp(), /^stamp failed: .*\nno recorder/)
+  assert.equal(publish(), null)
+  assert.deepEqual(published(), [])
+  assert.equal(comments().length, 1)
+  assert.match(comments()[0], /^## Evidence publishing failed\n\n```\nfactory\/evidence stamp failed: .*\nno recorder/)
+})
+
+test("a listed recording is still posted when the repo's script fails", { concurrency: false }, (t) => {
+  const { publish, evidence, comments } = evidenceSetup(t, { script: script('echo upload refused >&2; exit 1'), manifest: DEMO })
+  fs.writeFileSync(path.join(evidence, 'demo.mp4'), 'media')
+  assert.equal(publish()?.files.length, 1)
+  assert.deepEqual(comments().map((body) => body.split('\n')[0]), ['## Demo evidence', FAILED])
+})
+
+test('a manifest naming a file that was never recorded is reported instead of stopping the build', { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { manifest: DEMO })
+  assert.equal(publish(), null)
+  assert.equal(comments().length, 1)
+  assert.match(comments()[0], /^## Evidence publishing failed\n\n```\n.*names demo\.mp4, which is not in/)
+})
+
+test("the script's failure and the manifest's are reported in one comment", { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { script: script('echo upload refused >&2; exit 1'), manifest: DEMO })
+  publish()
+  assert.equal(comments().length, 1)
+  assert.match(comments()[0], /upload refused\n.*names demo\.mp4/)
+})
+
+test('stray artifacts in a repo with no evidence tooling are not evidence', { concurrency: false }, (t) => {
+  const { stamp, publish, worktree, comments } = evidenceSetup(t, { files: ARTIFACT })
+  const before = stamp()
+  fs.writeFileSync(path.join(worktree, '.qa-artifacts', 'c1', 'result.json'), 'changed')
+  assert.equal(stamp(), before)
+  publish()
+  assert.deepEqual(comments(), [NOT_RECORDED])
+})
+
+test('a repo without the script publishes what it recorded through its Makefile', { concurrency: false }, (t) => {
+  const { stamp, publish, published, comments } = evidenceSetup(t, { files: { ...MAKEFILE, ...ARTIFACT } })
+  assert.match(stamp(), /recorded by make/)
+  assert.equal(publish(), null)
+  assert.deepEqual(published(), ['make ux-evidence-publish PR=7 cwd=pr-1 token=bot-token'])
+  assert.deepEqual(comments(), [])
+})
+
+test('a Makefile publish that fails is reported, and the build carries on', { concurrency: false }, (t) => {
+  const { publish, comments } = evidenceSetup(t, { files: { ...MAKEFILE, ...ARTIFACT }, make: 'echo no bucket >&2; exit 1' })
+  assert.equal(publish(), null)
+  assert.deepEqual(comments(), [`${FAILED}\n\n\`\`\`\nno bucket\n\`\`\``])
+})
+
+for (const [broken, gh] of [
+  ['GitHub refuses every comment', "if (args[0] === 'pr') { console.error('HTTP 504'); process.exit(1) }"],
+  ['the bot account is not signed in', 'process.exit(1)'],
+] as const) {
+  test(`when ${broken}, the note goes to stderr and the build carries on`, { concurrency: false }, (t) => {
+    const errors = t.mock.method(console, 'error', () => {})
+    const { publish } = evidenceSetup(t, { script: script('exit 1'), gh })
+    assert.equal(publish(), null)
+    const written = errors.mock.calls.flatMap((call) => call.arguments).join('\n')
+    assert.match(written, /## Evidence publishing failed/)
+    assert.match(written, broken === 'GitHub refuses every comment' ? /HTTP 504/ : /not signed in as other-bot/)
+  })
+}
+
+for (const [design, note] of [[FIRST_WITHOUT_SCREENS, NO_SCREENS], [TWO_PRS, NOT_RECORDED]] as const) {
+  test(`opening a PR in a repo with no evidence tooling posts "${note.split('\n').at(-1)}" once`, { concurrency: false }, async (t) => {
+    const { publish, comments } = evidenceSetup(t)
+    await buildPr({ design, publish: (_worktree, _number, changesScreens) => publish(changesScreens) })
+    assert.deepEqual(comments(), [note])
+  })
+}
 
 test("the owner's comment gets an eyes reaction before work on it starts, and a bot's does not", async () => {
   const { steps } = await buildPr({ github: [{ items: [OWNER_THREAD, BOT_THREAD] }, { approved: true }] })
