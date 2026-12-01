@@ -74,3 +74,14 @@ export function publishEvidenceFiles(dir: string, post: EvidencePost): Published
   }
   return { comment: posted.url, files: files.map((file, index) => ({ ...file, url: urls[index] })) }
 }
+
+// The factory's comment on what happened to a PR's evidence, or null when the published evidence already shows it.
+export function evidenceNote({ posted, repoRecorded, changesScreens, failure }: { posted: boolean; repoRecorded: boolean; changesScreens: boolean; failure: string | null }): string | null {
+  if (failure !== null) {
+    // Longer than any run of backticks in the error, so the error cannot end its own block.
+    const fence = '`'.repeat(Math.max(3, ...(failure.match(/`+/g) ?? []).map((run) => run.length + 1)))
+    return `## Evidence publishing failed\n\n${fence}\n${failure}\n${fence}`
+  }
+  if (posted || repoRecorded) return null
+  return `## Evidence\n\n${changesScreens ? 'This PR changes a screen, but no evidence was recorded.' : 'No screen changes in this PR, so no evidence.'}`
+}

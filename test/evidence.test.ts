@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { evidenceDir, evidenceStampOf, publishEvidenceFiles } from '../lib/evidence.ts'
+import { evidenceDir, evidenceNote, evidenceStampOf, publishEvidenceFiles } from '../lib/evidence.ts'
 import type { EvidencePost } from '../lib/evidence.ts'
 
 const COMMENT_URL = 'https://github.com/owner/app/pull/7#issuecomment-99'
@@ -124,4 +124,31 @@ test('the evidence stamp changes when file contents change with the same modific
   fs.writeFileSync(file, 'other recording')
   fs.utimesSync(file, time, time)
   assert.notEqual(evidenceStampOf(dir), before)
+})
+
+const NOTHING = { posted: false, repoRecorded: false, changesScreens: false, failure: null }
+
+test('a failed publish is reported with its error, whatever else happened', () => {
+  for (const posted of [true, false]) for (const repoRecorded of [true, false]) for (const changesScreens of [true, false]) {
+    assert.equal(evidenceNote({ posted, repoRecorded, changesScreens, failure: 'upload refused' }), '## Evidence publishing failed\n\n```\nupload refused\n```')
+  }
+})
+
+test('a fence inside the error does not end the block the error is shown in', () => {
+  assert.equal(evidenceNote({ ...NOTHING, failure: '```\nlog\n```' }), '## Evidence publishing failed\n\n````\n```\nlog\n```\n````')
+})
+
+test('no evidence in a PR that changes no screen says so', () => {
+  assert.equal(evidenceNote(NOTHING), '## Evidence\n\nNo screen changes in this PR, so no evidence.')
+})
+
+test('no evidence in a PR that changes a screen says none was recorded', () => {
+  assert.equal(evidenceNote({ ...NOTHING, changesScreens: true }), '## Evidence\n\nThis PR changes a screen, but no evidence was recorded.')
+})
+
+test('evidence the factory posted or the repo recorded needs no note', () => {
+  for (const changesScreens of [true, false]) {
+    assert.equal(evidenceNote({ ...NOTHING, changesScreens, posted: true }), null)
+    assert.equal(evidenceNote({ ...NOTHING, changesScreens, repoRecorded: true }), null)
+  }
 })
