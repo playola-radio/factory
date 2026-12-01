@@ -13,7 +13,7 @@ function checkout(config?: string) {
   return dir
 }
 const read = (config: unknown) => readRepoConfig(checkout(JSON.stringify(config)))
-const DEFAULTS = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+const DEFAULTS = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, autoMerge: true, riskFactors: [] }
 
 test('a repo with no config file is approved by briankeane and reviewed by Greptile', () => {
   assert.deepEqual(readRepoConfig(checkout()), DEFAULTS)
@@ -24,16 +24,16 @@ test('a config file holding only afterPush changes nothing', () => {
 })
 
 test('a repo can name its approver and have no review bot', () => {
-  assert.deepEqual(read({ approver: 'someone', reviewBot: null }), { approver: 'someone', reviewBot: null })
+  assert.deepEqual(read({ approver: 'someone', reviewBot: null }), { ...DEFAULTS, approver: 'someone', reviewBot: null })
 })
 
 test('a key left out takes its default', () => {
-  assert.deepEqual(read({ approver: 'someone' }), { approver: 'someone', reviewBot: REVIEW_BOTS.greptile })
-  assert.deepEqual(read({ reviewBot: null }), { approver: 'briankeane', reviewBot: null })
+  assert.deepEqual(read({ approver: 'someone' }), { ...DEFAULTS, approver: 'someone' })
+  assert.deepEqual(read({ reviewBot: null }), { ...DEFAULTS, reviewBot: null })
   assert.deepEqual(read({ reviewBot: 'greptile' }), DEFAULTS)
 })
 
-const ALLOWED = /Allowed keys: "approver" \(a GitHub login\), "reviewBot" \("greptile" or null\), "afterPush" \(ignored\)\./
+const ALLOWED = /Allowed keys: "approver" \(a GitHub login\), "reviewBot" \("greptile" or null\), "autoMerge" \(true or false\), "riskFactors" \(an array of \{ name, paths, note\? \}\), "afterPush" \(ignored\)\./
 
 for (const [what, config, names] of [
   ['an unknown key', '{ "aprover": "someone" }', /"aprover"/],
@@ -55,6 +55,35 @@ for (const [what, config, names] of [
       assert.match(error.message, ALLOWED)
       return true
     })
+  })
+}
+
+test('a repo with no config file gets autoMerge on and no risk factors', () => {
+  assert.deepEqual(readRepoConfig(checkout()), DEFAULTS)
+})
+
+test('autoMerge can be turned off', () => {
+  assert.equal(read({ autoMerge: false }).autoMerge, false)
+})
+
+test('risk factors are parsed with an optional note', () => {
+  const withNote = [{ name: 'scheduler', paths: ['app/scheduler/**'], note: 'n' }]
+  assert.deepEqual(read({ riskFactors: withNote }).riskFactors, withNote)
+  const noNote = [{ name: 'scheduler', paths: ['app/scheduler/**'] }]
+  assert.deepEqual(read({ riskFactors: noNote }).riskFactors, noNote)
+})
+
+for (const [what, config] of [
+  ['a non-boolean autoMerge', { autoMerge: 'yes' }],
+  ['riskFactors that is not an array', { riskFactors: 'x' }],
+  ['a risk factor with no name', { riskFactors: [{ paths: ['a'] }] }],
+  ['a risk factor whose paths is not an array', { riskFactors: [{ name: 'x', paths: 'a' }] }],
+  ['a risk factor with empty paths', { riskFactors: [{ name: 'x', paths: [] }] }],
+  ['a risk factor with an empty path string', { riskFactors: [{ name: 'x', paths: [''] }] }],
+  ['a risk factor whose note is not a string', { riskFactors: [{ name: 'x', paths: ['a'], note: 5 }] }],
+] as const) {
+  test(`${what} is refused`, () => {
+    assert.throws(() => read(config), /factory\/config\.json:/)
   })
 }
 

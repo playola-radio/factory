@@ -8,11 +8,19 @@ export interface ReviewBot {
   reReviewComment: string
 }
 
+export interface RiskFactor {
+  name: string
+  paths: string[]
+  note?: string
+}
+
 export interface RepoConfig {
   // The only account whose approval lets a PR merge, and whose comments count as the owner's.
   approver: string
   // Null when the repo has no review bot.
   reviewBot: ReviewBot | null
+  autoMerge: boolean
+  riskFactors: RiskFactor[]
 }
 
 export const REVIEW_BOTS: Record<'greptile', ReviewBot> = {
@@ -27,15 +35,15 @@ export const REVIEW_BOTS: Record<'greptile', ReviewBot> = {
   },
 }
 
-const KEYS = ['approver', 'reviewBot', 'afterPush']
-const ALLOWED = 'Allowed keys: "approver" (a GitHub login), "reviewBot" ("greptile" or null), "afterPush" (ignored).'
+const KEYS = ['approver', 'reviewBot', 'autoMerge', 'riskFactors', 'afterPush']
+const ALLOWED = 'Allowed keys: "approver" (a GitHub login), "reviewBot" ("greptile" or null), "autoMerge" (true or false), "riskFactors" (an array of { name, paths, note? }), "afterPush" (ignored).'
 const invalid = (problem: string) => new Error(`factory/config.json: ${problem}. ${ALLOWED}`)
 
 // Only a file that is not there gives the defaults: one that cannot be read or understood throws, so a mistake in it
 // never hands merge approval back to the default approver.
 export function readRepoConfig(checkout: string): RepoConfig {
   const file = path.join(checkout, 'factory', 'config.json')
-  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, autoMerge: true, riskFactors: [] }
   let config: unknown
   try {
     config = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -45,8 +53,25 @@ export function readRepoConfig(checkout: string): RepoConfig {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) throw invalid(`must be a JSON object, not ${JSON.stringify(config)}`)
   const unknown = Object.keys(config).find((key) => !KEYS.includes(key))
   if (unknown !== undefined) throw invalid(`unknown key ${JSON.stringify(unknown)}`)
-  const { approver = 'briankeane', reviewBot = 'greptile' } = config as { approver?: unknown; reviewBot?: unknown }
+  const { approver = 'briankeane', reviewBot = 'greptile', autoMerge = true, riskFactors = [] } = config as {
+    approver?: unknown
+    reviewBot?: unknown
+    autoMerge?: unknown
+    riskFactors?: unknown
+  }
   if (typeof approver !== 'string' || !/^\S+$/.test(approver)) throw invalid(`"approver" cannot be ${JSON.stringify(approver)}`)
   if (reviewBot !== 'greptile' && reviewBot !== null) throw invalid(`"reviewBot" cannot be ${JSON.stringify(reviewBot)}`)
-  return { approver, reviewBot: reviewBot && REVIEW_BOTS[reviewBot] }
+  if (typeof autoMerge !== 'boolean') throw invalid(`"autoMerge" cannot be ${JSON.stringify(autoMerge)}`)
+  if (!Array.isArray(riskFactors)) throw invalid(`"riskFactors" must be an array, not ${JSON.stringify(riskFactors)}`)
+  for (const factor of riskFactors) {
+    const shown = JSON.stringify(factor)
+    if (typeof factor !== 'object' || factor === null || Array.isArray(factor)) throw invalid(`a "riskFactors" entry cannot be ${shown}`)
+    const { name, paths, note } = factor as { name?: unknown; paths?: unknown; note?: unknown }
+    if (typeof name !== 'string' || name === '') throw invalid(`a "riskFactors" entry needs a non-empty "name": ${shown}`)
+    if (!Array.isArray(paths) || paths.length === 0 || !paths.every((p) => typeof p === 'string' && p !== '')) {
+      throw invalid(`a "riskFactors" entry needs "paths" of one or more non-empty strings: ${shown}`)
+    }
+    if (note !== undefined && typeof note !== 'string') throw invalid(`a "riskFactors" entry's "note" must be a string: ${shown}`)
+  }
+  return { approver, reviewBot: reviewBot && REVIEW_BOTS[reviewBot], autoMerge, riskFactors: riskFactors as RiskFactor[] }
 }
