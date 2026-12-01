@@ -1141,7 +1141,7 @@ const FAILED = '## Evidence publishing failed'
 
 // A real workshop over a worktree holding these files, with fake `gh` and `make` commands that log every call.
 // `script` is the body of the worktree's factory/evidence shell script; `make` is the body of the fake make.
-function evidenceSetup(t: import('node:test').TestContext, options: { script?: string; mode?: number; files?: Record<string, string>; make?: string; manifest?: object; gh?: string } = {}) {
+function evidenceSetup(t: import('node:test').TestContext, options: { script?: string; mode?: number; files?: Record<string, string>; make?: string; manifest?: object; gh?: string; timeoutMs?: number } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-publish-'))
   const bin = path.join(tmp, 'bin')
   const worktrees = path.join(tmp, 'worktrees')
@@ -1171,7 +1171,7 @@ else if (args[0] === 'pr' && args[1] === 'comment') {
   const previousPath = process.env.PATH
   process.env.PATH = `${bin}:${previousPath}`
   t.after(() => void (process.env.PATH = previousPath))
-  const workshop = realWorkshop('/tmp/repo', 'owner/app', worktrees, path.join(tmp, 'runs'), 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', worktrees, path.join(tmp, 'runs'), 'model', DEFAULT_CONFIG, OTHER_BOT, options.timeoutMs)
   return {
     worktree,
     evidence,
@@ -1248,6 +1248,43 @@ test('a stamp that fails is stamped as failed and reported when publishing', { c
   assert.equal(comments().length, 1)
   assert.match(comments()[0], /^## Evidence publishing failed\n\n```\nfactory\/evidence stamp failed: .*\nno recorder/)
 })
+
+for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'FACTORY_REPORT_TOKEN']) {
+  for (const [command, options] of [
+    ['stamp', { script: script('true', `echo "refused for $${name}" >&2; exit 1`) }],
+    ['publish', { script: script(`echo "refused for $${name}" >&2; exit 1`) }],
+  ] as const) {
+    test(`a ${name} the build inherited is never in the report of a failed ${command}`, { concurrency: false }, (t) => {
+      const previous = process.env[name]
+      process.env[name] = 'inherited-secret'
+      t.after(() => {
+        if (previous === undefined) delete process.env[name]
+        else process.env[name] = previous
+      })
+      const { publish, comments } = evidenceSetup(t, options)
+      publish()
+      assert.equal(comments().length, 1)
+      assert.match(comments()[0], /refused for \*\*\*/)
+      assert.doesNotMatch(comments()[0], /inherited-secret|bot-token/)
+    })
+  }
+}
+
+const HANGS = "trap '' TERM; echo waiting; sleep 30; exit"
+for (const [command, options] of [
+  ['stamp', { script: script('true', HANGS) }],
+  ['publish', { script: script(HANGS) }],
+  ['make', { files: { ...MAKEFILE, ...ARTIFACT }, make: HANGS }],
+] as const) {
+  test(`a ${command} that never finishes is stopped and reported, and the build carries on`, { concurrency: false }, (t) => {
+    const { publish, comments } = evidenceSetup(t, { ...options, timeoutMs: 1000 })
+    const started = Date.now()
+    assert.equal(publish(), null)
+    assert.ok(Date.now() - started < 20_000)
+    assert.equal(comments().length, 1)
+    assert.match(comments()[0], /^## Evidence publishing failed\n\n```\n[^]*ETIMEDOUT/)
+  })
+}
 
 test("a listed recording is still posted when the repo's script fails", { concurrency: false }, (t) => {
   const { publish, evidence, comments } = evidenceSetup(t, { script: script('echo upload refused >&2; exit 1'), manifest: DEMO })

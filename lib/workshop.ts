@@ -172,11 +172,15 @@ const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, 
 
 const FAILURE_LINES = 20
 
-// The end of what a failed command printed, or the error itself when it printed nothing.
+// How long the repo's own evidence command may run before it is stopped and reported, so it never stalls the build.
+const EVIDENCE_TIMEOUT_MS = 10 * 60 * 1000
+const TOKEN_VARIABLES = ['GH_TOKEN', 'GITHUB_TOKEN', 'FACTORY_REPORT_TOKEN']
+
+// The end of what a failed command printed, and the error itself when it printed nothing or ran out of time.
 function failureText(error: unknown): string {
-  const { stdout, stderr, message } = error as { stdout?: string; stderr?: string; message: string }
+  const { stdout, stderr, message, code } = error as { stdout?: string; stderr?: string; message: string; code?: string }
   // Errors last, so they are what is kept.
-  const printed = [stdout, stderr].map((text) => (text ?? '').trimEnd()).filter(Boolean).join('\n')
+  const printed = [stdout, stderr, code === 'ETIMEDOUT' ? message : ''].map((text) => (text ?? '').trimEnd()).filter(Boolean).join('\n')
   return (printed || message).trim().split('\n').slice(-FAILURE_LINES).join('\n')
 }
 
@@ -192,10 +196,10 @@ function isExecutable(file: string): boolean {
 }
 
 // How the repo itself publishes evidence, text that changes whenever it records some, and whether it has recorded any.
-function repoEvidence(worktree: string): { publisher: 'script' | 'make' | null; stamp: string; recorded: boolean } {
+function repoEvidence(worktree: string, timeout: number): { publisher: 'script' | 'make' | null; stamp: string; recorded: boolean } {
   if (fs.existsSync(evidenceScript(worktree))) {
     try {
-      const stamp = execFileSync(evidenceScript(worktree), ['stamp'], { cwd: worktree, encoding: 'utf8', stdio: 'pipe' }).trim()
+      const stamp = execFileSync(evidenceScript(worktree), ['stamp'], { cwd: worktree, encoding: 'utf8', stdio: 'pipe', timeout, killSignal: 'SIGKILL' }).trim()
       return { publisher: 'script', stamp, recorded: stamp !== '' }
     } catch (error) {
       return { publisher: 'script', stamp: `stamp failed: ${(error as Error).message.trim()}`, recorded: false }
@@ -211,7 +215,7 @@ function repoEvidence(worktree: string): { publisher: 'script' | 'make' | null; 
   return { publisher: 'make', stamp, recorded: stamp !== '' }
 }
 
-export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig, actor: GithubActor): Workshop {
+export function realWorkshop(repo: string, repoId: string, worktreesDir: string, runDir: string, model: string, config: RepoConfig, actor: GithubActor, evidenceTimeoutMs = EVIDENCE_TIMEOUT_MS): Workshop {
   const actorGitEnv = { GIT_AUTHOR_NAME: actor.name, GIT_AUTHOR_EMAIL: actor.email, GIT_COMMITTER_NAME: actor.name, GIT_COMMITTER_EMAIL: actor.email }
   const asActor = (cwd: string) => ({ cwd, encoding: 'utf8' as const, env: { ...process.env, GH_TOKEN: actorToken(actor) } })
   const gh = (...args: string[]) => execFileSync('gh', args, asActor(process.cwd())).trim()
@@ -275,20 +279,20 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const rows = JSON.parse(ghRead('pr', 'list', '-R', repoId, '--head', branch, '--base', base, '--state', 'merged', '--json', 'number,url,title')) as MergedPullRequest[]
       return rows[0] ?? null
     },
-    evidenceStamp: (worktree) => [repoEvidence(worktree).stamp, evidenceStampOf(evidenceDir(scratchDir(worktreesDir, worktree)))].join('\n'),
+    evidenceStamp: (worktree) => [repoEvidence(worktree, evidenceTimeoutMs).stamp, evidenceStampOf(evidenceDir(scratchDir(worktreesDir, worktree)))].join('\n'),
     publishEvidence(worktree, number, changesScreens) {
       // Read before publishing, since a publisher may clean up what it uploaded.
-      const repo = repoEvidence(worktree)
+      const repo = repoEvidence(worktree, evidenceTimeoutMs)
       const failures: string[] = []
+      // A command that traces what it runs prints its tokens, which must not reach the PR.
+      const tokens = TOKEN_VARIABLES.map((name) => process.env[name]?.trim() ?? '')
       const runPublisher = (command: string, ...args: string[]) => {
-        let token = ''
         try {
           const options = asActor(worktree)
-          token = options.env.GH_TOKEN
-          execFileSync(command, args, options)
+          tokens.push(options.env.GH_TOKEN)
+          execFileSync(command, args, { ...options, timeout: evidenceTimeoutMs, killSignal: 'SIGKILL' })
         } catch (error) {
-          // A publisher that traces its commands prints its token, which must not reach the PR.
-          failures.push(token ? failureText(error).replaceAll(token, '***') : failureText(error))
+          failures.push(failureText(error))
         }
       }
       if (repo.publisher === 'script') {
@@ -310,7 +314,8 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       } catch (error) {
         failures.push(failureText(error))
       }
-      const note = evidenceNote({ posted: published !== null, repoRecorded, changesScreens, failure: failures.length > 0 ? failures.join('\n') : null })
+      const failure = tokens.filter(Boolean).reduce((text, token) => text.replaceAll(token, '***'), failures.join('\n'))
+      const note = evidenceNote({ posted: published !== null, repoRecorded, changesScreens, failure: failures.length > 0 ? failure : null })
       if (note !== null) {
         try {
           gh('pr', 'comment', String(number), '-R', repoId, '--body', note)

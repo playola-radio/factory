@@ -76,7 +76,8 @@ listed in its scratch folder. Every PR the factory opens then shows one of four 
 - the published evidence;
 - a comment that the PR changes no screen (its plan lists no screenshots), so it has no evidence;
 - a comment that the PR changes a screen but no evidence was recorded;
-- an "Evidence publishing failed" comment with the end of the error. The build carries on.
+- an "Evidence publishing failed" comment with the end of the error. The build carries on. A command still running
+  after 10 minutes is stopped and counts as failed.
 
 A review round posts an outcome again only when the recorded evidence changed.
 
