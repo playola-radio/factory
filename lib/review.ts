@@ -2,6 +2,7 @@ import { ensureDiskSpace } from './build.ts'
 import type { World } from './build.ts'
 import { readDesign } from './design.ts'
 import { designValues, renderPrompt } from './prompts.ts'
+import { riskFactorsTripped } from './risk.ts'
 import type { Claim, PrReport, ReviewReport } from './store.ts'
 import type { PlannedPr } from './types.ts'
 import { branchProblems } from './workshop.ts'
@@ -85,6 +86,21 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const handledHeads = review.rounds.filter((round) => round.blockers.length === 0 && round.checks.every((check) => check.passed)).map((round) => round.head)
     const failedChecks = botsToo && !handledHeads.includes(github.head) ? github.failedChecks : []
     if (items.length === 0 && failedChecks.length === 0 && !conflicts) {
+      // Nothing left to address. With auto-merge on, a PR the review bot rates well, whose checks pass, that the owner
+      // has not engaged with, and that touches no risk factor is merged without waiting for the owner.
+      if (
+        workshop.autoMergeEnabled() &&
+        github.reviewBotScore !== null &&
+        github.reviewBotScore >= RE_REVIEW_BELOW &&
+        github.checks === 'passed' &&
+        !github.conflicts &&
+        !github.ownerEngaged &&
+        riskFactorsTripped(workshop.changedPaths(worktree, claim.base), workshop.riskFactors()).length === 0
+      ) {
+        workshop.merge(number, github.head)
+        workshop.discardWorktree(worktree, branch, claim.base)
+        return end('merged')
+      }
       if (!toldOwner) record('pr waiting on owner')
       toldOwner = true
       await workshop.wait()

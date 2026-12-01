@@ -14,7 +14,7 @@ import { recordApprovedPlan } from '../lib/readiness.ts'
 import { buildDesign, buildNextPr, DEMO_OFF, pullRequestTitle } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
 import { REVIEW_BOTS } from '../lib/repoConfig.ts'
-import type { RepoConfig } from '../lib/repoConfig.ts'
+import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
 import { DEFAULT_ACTOR } from '../lib/settings.ts'
 import type { GithubActor } from '../lib/settings.ts'
 import { BUILTIN_MIGRATION_FACTOR } from '../lib/risk.ts'
@@ -492,7 +492,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null> } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[] } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -544,6 +544,9 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       return wave
     },
     head: () => head,
+    changedPaths: () => options.changedPaths ?? [],
+    autoMergeEnabled: () => options.autoMerge ?? false,
+    riskFactors: () => options.riskFactors ?? [BUILTIN_MIGRATION_FACTOR],
     linesChanged: () => options.lines ?? { added: 5, deleted: 5 },
     commitMessages: () => options.commits ?? ['add the thing'],
     uncommittedFiles: () => options.uncommitted ?? [],
@@ -566,7 +569,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       if (options.publish) return options.publish(worktree, number, changesScreens)
       return evidence.shift() ?? null
     },
-    pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [], ...(github.length > 1 ? github.shift() : github[0]) }),
+    pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
     answerReview: async (_worktree, prompt) => {
       reviewPrompts.push(prompt)
       const action = options.answerAction ?? 'fixed'
@@ -1051,6 +1054,52 @@ test("the owner's comment on the PR is answered once", async () => {
   const { replies, reviewPrompts } = await buildPr({ github: [{ items: [OWNER_COMMENT] }, { items: [OWNER_COMMENT] }, { state: 'closed' }] })
   assert.equal(reviewPrompts.length, 1)
   assert.equal(replies.length, 1)
+})
+
+const LOW_RISK = { autoMerge: true, changedPaths: ['src/x.ts'] }
+const SCORED = { approved: false, checks: 'passed' as const, items: [], ownerEngaged: false }
+
+test('a low-risk PR with a bot score of 4 auto-merges without the owner', async () => {
+  const { did, events } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 4 }] })
+  assert.equal(did.merged, 1)
+  assert.notEqual(did.discarded, null)
+  assert.equal(events().at(-1), 'pr merged')
+})
+
+test('a score of 3 does not auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 3 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a risky PR does not auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, changedPaths: ['app/migrations/001.ts'], github: [{ ...SCORED, reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('auto-merge off waits for the owner', async () => {
+  const { did } = await buildPr({ autoMerge: false, changedPaths: ['src/x.ts'], github: [{ ...SCORED, reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('an engaged owner is not overridden', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, ownerEngaged: true }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('no review bot cannot auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: null }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a failing non-bot check blocks auto-merge after the bot rounds are spent', async () => {
+  const failed = { head: 'abc', checks: 'failed' as const, failedChecks: ['CI'], reviewBotScore: 5, items: [] }
+  const { did } = await buildPr({ ...LOW_RISK, github: [failed, failed, failed, failed, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
 })
 
 test('after three rounds bots are no longer answered, but the owner still is', async () => {
