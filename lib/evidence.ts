@@ -9,6 +9,8 @@ import type { EvidenceFile, PublishedEvidence } from './store.ts'
 export type EvidencePost = (body: string, attachments: string[]) => { url: string; body: string }
 
 const MANIFEST = 'evidence.json'
+// GitHub refuses a comment longer than 65,536 characters.
+const MAX_FAILURE = 30_000
 const KINDS = ['functional', 'visual']
 const HOSTED = /https:\/\/github\.com\/user-attachments\/(?:assets|files)\/[\w.-]+/g
 
@@ -78,9 +80,10 @@ export function publishEvidenceFiles(dir: string, post: EvidencePost): Published
 // The factory's comment on what happened to a PR's evidence, or null when the published evidence already shows it.
 export function evidenceNote({ posted, repoRecorded, changesScreens, failure }: { posted: boolean; repoRecorded: boolean; changesScreens: boolean; failure: string | null }): string | null {
   if (failure !== null) {
+    const end = failure.slice(-MAX_FAILURE)
     // Longer than any run of backticks in the error, so the error cannot end its own block.
-    const fence = '`'.repeat(Math.max(3, ...(failure.match(/`+/g) ?? []).map((run) => run.length + 1)))
-    return `## Evidence publishing failed\n\n${fence}\n${failure}\n${fence}`
+    const fence = '`'.repeat(Math.max(3, ...(end.match(/`+/g) ?? []).map((run) => run.length + 1)))
+    return `## Evidence publishing failed\n\n${fence}\n${end}\n${fence}`
   }
   if (posted || repoRecorded) return null
   return `## Evidence\n\n${changesScreens ? 'This PR changes a screen, but no evidence was recorded.' : 'No screen changes in this PR, so no evidence.'}`

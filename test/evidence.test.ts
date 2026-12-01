@@ -152,3 +152,9 @@ test('evidence the factory posted or the repo recorded needs no note', () => {
     assert.equal(evidenceNote({ ...NOTHING, changesScreens, repoRecorded: true }), null)
   }
 })
+
+test('an error too long for a GitHub comment keeps its end', () => {
+  const note = evidenceNote({ ...NOTHING, failure: `${'x'.repeat(100_000)}\nupload refused` })!
+  assert.ok(note.length < 65_536)
+  assert.match(note, /x\nupload refused\n```$/)
+})
