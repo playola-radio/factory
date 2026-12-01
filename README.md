@@ -59,6 +59,28 @@ from the next time a build starts or resumes. A repo without the file gets both 
 an error: `factory status` lists it as a reason every design cannot be built, and `factory build` stops with the
 same message before it claims a design.
 
+### Evidence
+
+A repo that records and publishes its own evidence (screenshots, videos) can hold an executable `factory/evidence`,
+which the factory runs from the root of the PR's worktree:
+
+- `factory/evidence stamp` prints text that changes whenever evidence is recorded again, or nothing when none is
+  recorded, and exits 0.
+- `factory/evidence publish <pr-number>` posts the recorded evidence to that PR and exits 0, or exits non-zero when it
+  fails. It runs with `GH_TOKEN` set to the factory's bot account, and only when `stamp` printed something.
+
+Without the script, a repo whose Makefile has a `ux-evidence-publish` target is stamped by `.qa-artifacts/*/result.json`
+and published with `make ux-evidence-publish PR=<n>`. Either way the factory also posts the recordings the implementer
+listed in its scratch folder. Every PR the factory opens then shows one of four outcomes:
+
+- the published evidence;
+- a comment that the PR changes no screen (its plan lists no screenshots), so it has no evidence;
+- a comment that the PR changes a screen but no evidence was recorded;
+- an "Evidence publishing failed" comment with the end of the error. The build carries on. A command still running
+  after 10 minutes is stopped and counts as failed.
+
+A review round posts an outcome again only when the recorded evidence changed.
+
 ## Demo environment
 
 Where a repo calls for UX evidence, a PR records its "Done when" items against the safe demo environment the repo

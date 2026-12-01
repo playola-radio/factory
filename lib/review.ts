@@ -107,7 +107,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const answers = await ask(items, failedChecks, conflicts ? 'conflicts' : 'open', github.head)
     const wave = review.rounds.at(-1)!
     // Preserve recordings even when this round fails and stops before pushing its changes.
-    const evidence = workshop.evidenceStamp(worktree) !== recorded ? workshop.publishEvidence(worktree, number) : null
+    const evidence = workshop.evidenceStamp(worktree) !== recorded ? workshop.publishEvidence(worktree, number, pr.screenshots.length > 0) : null
     if (evidence) {
       report = { ...report, evidence }
       save()
