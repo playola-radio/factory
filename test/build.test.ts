@@ -305,6 +305,7 @@ test('the owner has engaged once they commented, reviewed, or spoke in any threa
   assert.equal(engaged({ reviews: { nodes: [{ id: 'r', ...by('briankeane'), state: 'CHANGES_REQUESTED', body: '', commit: { oid: 'abc' } }] } }), true)
   assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?']], true)] } }), true)
   assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?'], ['marge-watson', 'because']])] } }), true)
+  assert.deepEqual(stateOf({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?'], ['marge-watson', 'because']])] } }).items, [])
 })
 
 test('the owner has not engaged when only the bot and the author have spoken', { concurrency: false }, () => {
@@ -315,8 +316,8 @@ test('the owner has not engaged when only the bot and the author have spoken', {
   assert.equal(stateOf({}).ownerEngaged, false)
 })
 
-test('changedPaths lists files changed against base', () => {
-  const { clone } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
+test('changedPaths lists only the PR own changes against origin/<base>', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
   const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
   git('checkout', '-qb', 'feature')
   fs.mkdirSync(path.join(clone, 'db', 'migrations'), { recursive: true })
@@ -324,8 +325,16 @@ test('changedPaths lists files changed against base', () => {
   fs.writeFileSync(path.join(clone, 'b.txt'), 'b')
   git('add', '-A')
   git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'change')
+  // The base moves on after the branch was cut, and only origin has the new commit
+  git('checkout', '-q', 'develop')
+  fs.writeFileSync(path.join(clone, 'base-only.txt'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'base moves on')
+  git('push', '-q', 'origin', 'develop')
+  git('checkout', '-q', 'feature')
+  git('branch', '-qD', 'develop')
   const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
-  assert.deepEqual(workshop.changedPaths(clone, 'main').sort(), ['b.txt', 'db/migrations/001.sql'])
+  assert.deepEqual(workshop.changedPaths(clone, 'develop').sort(), ['b.txt', 'db/migrations/001.sql'])
 })
 
 test('autoMergeEnabled and riskFactors come from config', () => {

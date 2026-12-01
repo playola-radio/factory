@@ -218,7 +218,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       return { added: sum(0), deleted: sum(1) }
     },
     commitMessages: (worktree, base) => git(worktree, 'log', '--format=%B%x00', `origin/${base}..HEAD`).split('\0').map((message) => message.trim()).filter(Boolean),
-    changedPaths: (worktree, base) => git(worktree, 'diff', '--name-only', `${base}...HEAD`).split('\n').filter(Boolean),
+    changedPaths: (worktree, base) => git(worktree, 'diff', '--name-only', `origin/${base}...HEAD`).split('\n').filter(Boolean),
     autoMergeEnabled: () => config.autoMerge,
     riskFactors: () => effectiveRiskFactors(config),
     uncommittedFiles: (worktree) => git(worktree, 'status', '--porcelain').split('\n').filter(Boolean),
