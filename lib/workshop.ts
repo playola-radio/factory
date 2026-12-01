@@ -7,7 +7,8 @@ import { removeWorktree, scratchDir } from './cleanup.ts'
 import { readDesign } from './design.ts'
 import { reasonsNotBuildable } from './readiness.ts'
 import { evidenceDir, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
-import type { RepoConfig } from './repoConfig.ts'
+import type { RepoConfig, RiskFactor } from './repoConfig.ts'
+import { effectiveRiskFactors } from './risk.ts'
 import type { GithubActor } from './settings.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
 
@@ -49,6 +50,9 @@ export interface PullRequestState {
   // Null when the repo has no review bot, or its bot has not scored the PR.
   reviewBotScore: number | null
   items: ReviewItem[]
+  // Whether the owner has ever commented, reviewed, or spoken in a review thread. Stays true after the thread is
+  // answered or resolved, so it records that a human looked at the PR.
+  ownerEngaged: boolean
 }
 
 export interface Workshop {
@@ -61,6 +65,10 @@ export interface Workshop {
   head(worktree: string): string
   linesChanged(worktree: string, since: string): { added: number; deleted: number }
   commitMessages(worktree: string, base: string): string[]
+  // Files the branch changes against the base.
+  changedPaths(worktree: string, base: string): string[]
+  autoMergeEnabled(): boolean
+  riskFactors(): RiskFactor[]
   uncommittedFiles(worktree: string): string[]
   // Moves the design to factory/done in one commit; false when it is already there.
   markDesignBuilt(worktree: string, design: string): boolean
@@ -210,6 +218,9 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       return { added: sum(0), deleted: sum(1) }
     },
     commitMessages: (worktree, base) => git(worktree, 'log', '--format=%B%x00', `origin/${base}..HEAD`).split('\0').map((message) => message.trim()).filter(Boolean),
+    changedPaths: (worktree, base) => git(worktree, 'diff', '--name-only', `${base}...HEAD`).split('\n').filter(Boolean),
+    autoMergeEnabled: () => config.autoMerge,
+    riskFactors: () => effectiveRiskFactors(config),
     uncommittedFiles: (worktree) => git(worktree, 'status', '--porcelain').split('\n').filter(Boolean),
     markDesignBuilt(worktree, design) {
       if (!fs.existsSync(path.join(worktree, 'factory', 'ready', design))) return false
@@ -284,6 +295,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const comments: ReviewItem[] = [...pr.comments.nodes, ...pr.reviews.nodes]
         .filter((comment: any) => byApprover(comment) && comment.body.trim() !== '')
         .map((comment: any) => ({ id: comment.id, kind: 'comment', latest: comment.id, fromOwner: true, text: comment.body }))
+      const ownerEngaged = verdict !== undefined || comments.length > 0 || pr.reviewThreads.nodes.some((thread: any) => thread.comments.nodes.some((comment: any) => byApprover(comment)))
       return {
         state: pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : 'open',
         head: pr.headRefOid,
@@ -293,6 +305,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         failedChecks,
         reviewBotScore: bot && botComment ? bot.score(botComment.body) : null,
         items: [...threads, ...comments],
+        ownerEngaged,
       }
     },
     answerReview: (worktree, prompt, step) => writer('review-fix', worktree, prompt, step) as Promise<ReviewWave>,

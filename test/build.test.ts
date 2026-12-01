@@ -17,6 +17,7 @@ import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig } from '../lib/repoConfig.ts'
 import { DEFAULT_ACTOR } from '../lib/settings.ts'
 import type { GithubActor } from '../lib/settings.ts'
+import { BUILTIN_MIGRATION_FACTOR } from '../lib/risk.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -187,7 +188,7 @@ test('the repository is identified the same way from either kind of address', ()
   assert.equal(repoIdFromRemote('https://github.com/owner/app'), 'owner/app')
 })
 
-const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, autoMerge: false, riskFactors: [] }
 
 function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, actor = DEFAULT_ACTOR) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
@@ -292,6 +293,47 @@ test("the repo's approver's threads, comments and reviews are the owner's, and n
     ['review by someone', true],
     ['review by SomeOne', true],
   ])
+})
+
+const engagedThread = (comments: [string, string][], isResolved = false) => ({
+  id: 'T', isResolved, path: 'a.ts', line: 1, comments: { nodes: comments.map(([login, body], index) => ({ id: `c${index}`, ...by(login), body })) },
+})
+
+test('the owner has engaged once they commented, reviewed, or spoke in any thread, however it ended up', { concurrency: false }, () => {
+  const engaged = (overrides: Record<string, unknown>) => stateOf(overrides).ownerEngaged
+  assert.equal(engaged({ comments: { nodes: [{ id: 'c', ...by('briankeane'), body: 'rename it' }] } }), true)
+  assert.equal(engaged({ reviews: { nodes: [{ id: 'r', ...by('briankeane'), state: 'CHANGES_REQUESTED', body: '', commit: { oid: 'abc' } }] } }), true)
+  assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?']], true)] } }), true)
+  assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?'], ['marge-watson', 'because']])] } }), true)
+})
+
+test('the owner has not engaged when only the bot and the author have spoken', { concurrency: false }, () => {
+  assert.equal(stateOf({
+    comments: { nodes: [{ id: 'c', ...by('greptile-apps'), body: 'Confidence Score: 5/5' }, { id: 'd', ...by('marge-watson'), body: 'done' }] },
+    reviewThreads: { nodes: [engagedThread([['greptile-apps', 'nit'], ['marge-watson', 'fixed']], true)] },
+  }).ownerEngaged, false)
+  assert.equal(stateOf({}).ownerEngaged, false)
+})
+
+test('changedPaths lists files changed against base', () => {
+  const { clone } = cliSetup(['main'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  git('checkout', '-qb', 'feature')
+  fs.mkdirSync(path.join(clone, 'db', 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'db', 'migrations', '001.sql'), 'x')
+  fs.writeFileSync(path.join(clone, 'b.txt'), 'b')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'change')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  assert.deepEqual(workshop.changedPaths(clone, 'main').sort(), ['b.txt', 'db/migrations/001.sql'])
+})
+
+test('autoMergeEnabled and riskFactors come from config', () => {
+  const factor = { name: 'billing', paths: ['billing/**'] }
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: false, riskFactors: [factor] }, OTHER_BOT)
+  assert.equal(workshop.autoMergeEnabled(), false)
+  assert.deepEqual(workshop.riskFactors(), [BUILTIN_MIGRATION_FACTOR, factor])
+  assert.equal(realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: true }, OTHER_BOT).autoMergeEnabled(), true)
 })
 
 const GREPTILE_FAILED = {
