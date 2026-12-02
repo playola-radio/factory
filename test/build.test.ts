@@ -187,7 +187,7 @@ test('the repository is identified the same way from either kind of address', ()
   assert.equal(repoIdFromRemote('https://github.com/owner/app'), 'owner/app')
 })
 
-const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, skills: [] }
 
 function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, actor = DEFAULT_ACTOR) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))

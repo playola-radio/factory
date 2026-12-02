@@ -138,3 +138,113 @@ printf '{"ok":true,"summary":"looks good"}\\n' > "$6"
   })
   assert.deepEqual(result, { ok: true, summary: 'looks good' })
 })
+
+const FACTORY_CLAUDE_SETTINGS = path.resolve(import.meta.dirname, '..', 'claude', 'settings.json')
+
+// A fake claude that records its arguments and the skills folder it was handed, then returns a structured result.
+function fakeClaude(tmp: string) {
+  const binDir = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  const argsFile = path.join(tmp, 'args.txt')
+  const skillsFile = path.join(tmp, 'skills.txt')
+  fs.mkdirSync(binDir)
+  fs.mkdirSync(path.join(home, '.claude', 'hooks'), { recursive: true })
+  fs.writeFileSync(path.join(home, '.claude', 'hooks', 'destructive-guard'), '#!/bin/sh\n', { mode: 0o755 })
+  fs.writeFileSync(
+    path.join(binDir, 'claude'),
+    `#!/bin/sh
+printf '%s\\n' "$@" > "${argsFile}"
+previous=""
+for arg in "$@"; do
+  if [ "$previous" = "--add-dir" ]; then
+    echo "$arg" > "${skillsFile}"
+    for link in "$arg"/.claude/skills/*; do echo "$(basename "$link") -> $(readlink "$link")" >> "${skillsFile}"; done
+  fi
+  previous="$arg"
+done
+cat > /dev/null
+echo '{"type":"result","is_error":false,"structured_output":{"ok":true}}'
+`,
+    { mode: 0o755 },
+  )
+  const addSkill = (name: string) => fs.mkdirSync(path.join(home, '.claude', 'skills', name), { recursive: true })
+  const call = {
+    vendor: 'claude' as const,
+    runDir: path.join(tmp, 'run'),
+    step: 'implement',
+    model: 'opus',
+    prompt: 'build it',
+    schemaFile: path.join(tmp, 'schema.json'),
+    cwd: tmp,
+    env: { PATH: `${binDir}:${process.env.PATH ?? ''}`, HOME: home },
+  }
+  fs.writeFileSync(call.schemaFile, '{}')
+  const args = () => fs.readFileSync(argsFile, 'utf8').trim().split('\n')
+  const skills = () => fs.readFileSync(skillsFile, 'utf8').trim().split('\n')
+  return { home, call, args, skills, addSkill }
+}
+
+function flagValue(args: string[], flag: string): string | undefined {
+  const at = args.indexOf(flag)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+test('a Claude run loads none of the user setup, only the factory settings and the repo own files', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { call, args } = fakeClaude(tmp)
+
+  assert.deepEqual(await runAgent(call), { ok: true })
+  assert.equal(flagValue(args(), '--setting-sources'), 'project,local')
+  assert.equal(flagValue(args(), '--settings'), FACTORY_CLAUDE_SETTINGS)
+  assert.equal(args().includes('--add-dir'), false)
+})
+
+test('a Claude run that can write gets exactly the skills its repo lists, and the folder is gone afterwards', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { home, call, args, skills, addSkill } = fakeClaude(tmp)
+  addSkill('pfw-testing')
+  addSkill('ux-evidence')
+  addSkill('fix-review')
+
+  await runAgent({ ...call, canWrite: true, skills: ['pfw-testing', 'ux-evidence'] })
+  const [folder, ...links] = skills()
+  assert.equal(flagValue(args(), '--add-dir'), folder)
+  assert.deepEqual(links, [
+    `pfw-testing -> ${path.join(home, '.claude', 'skills', 'pfw-testing')}`,
+    `ux-evidence -> ${path.join(home, '.claude', 'skills', 'ux-evidence')}`,
+  ])
+  assert.equal(fs.existsSync(folder), false)
+})
+
+test('a Claude run refuses to start when a listed skill is not installed', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { call, args } = fakeClaude(tmp)
+
+  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing/)
+  assert.throws(args, /ENOENT/)
+})
+
+test('a Claude run that can write refuses to start without the destructive-command guard', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { home, call, args } = fakeClaude(tmp)
+  fs.rmSync(path.join(home, '.claude', 'hooks', 'destructive-guard'))
+
+  await assert.rejects(runAgent({ ...call, canWrite: true }), /destructive-guard/)
+  assert.throws(args, /ENOENT/)
+})
+
+test('every prompt sent is saved next to its trace, and a repeated step keeps the earlier prompt', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { call } = fakeClaude(tmp)
+
+  await runAgent({ ...call, prompt: 'first try' })
+  await runAgent({ ...call, prompt: 'second try' })
+  const traces = path.join(call.runDir, 'traces')
+  assert.equal(fs.readFileSync(path.join(traces, 'implement.prompt.md'), 'utf8'), 'first try')
+  assert.equal(fs.readFileSync(path.join(traces, 'implement.2.prompt.md'), 'utf8'), 'second try')
+})
