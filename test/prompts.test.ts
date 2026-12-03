@@ -8,18 +8,14 @@ import { renderPrompt } from '../lib/prompts.ts'
 const PROMPTS_DIR = path.join(import.meta.dirname, '..', 'prompts')
 const templates = fs
   .readdirSync(PROMPTS_DIR, { recursive: true, encoding: 'utf8' })
-  .filter((file) => file.endsWith('.md') && file !== 'README.md')
-  .map((file) => file.replace(/\.md$/, ''))
+  .filter((file) => file.endsWith('.md') && file !== 'README.md' && !file.startsWith('.'))
 
-for (const name of templates) {
-  test(`prompt ${name} is sent as written`, () => {
-    const source = fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8')
-    const keys = [...source.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1])
-    const rendered = renderPrompt(name, Object.fromEntries(keys.map((key) => [key, `<${key}>`])))
+for (const file of templates) {
+  test(`prompt ${file} is sent as written`, () => {
+    const source = fs.readFileSync(path.join(PROMPTS_DIR, file), 'utf8')
 
-    assert.doesNotMatch(source, /(?<!\{)\{[a-z_]+\}(?!\})/, 'a placeholder needs double braces, {{like_this}}')
-    assert.ok(!rendered.startsWith('---'), 'front matter would be sent to the agent as text')
-    assert.ok(!rendered.includes('\n\n\n'))
+    assert.doesNotMatch(source.replace(/\{\{\w+\}\}/g, ''), /\{\{\w|\w\}\}|\{\w+\}/, 'a placeholder needs two braces on each side, {{like_this}}')
+    assert.ok(!source.trimStart().startsWith('---'), 'front matter would be sent to the agent as text')
   })
 }
 

@@ -9,9 +9,9 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 | `implement.md` | A PR is built for the first time | Claude | yes |
 | `finish.md` | A PR that stopped is tried again | Claude | yes |
 | `gate-break.md` | Each gate round, to find what is wrong | the outside model | no |
-| `gate-excess.md` | Each gate round, to find what can be deleted | the outside model | no |
+| `gate-excess.md` | The first gate round, and any later round whose fix added more lines than it removed, to find what can be deleted | the outside model | no |
 | `gate-fix.md` | A gate round found something | Claude | yes |
-| `review-fix.md` | Reviewers commented on an open PR, or a check failed | Claude | yes |
+| `review-fix.md` | Reviewers commented, a check failed or the base branch conflicts; also to answer the owner's questions on a PR it just merged | Claude | yes |
 | `review-plan.md` | `factory finalize` reviews a plan | the other model than the plan's author | no |
 
 `parts/` holds the sentences code picks between:
@@ -29,7 +29,7 @@ The answer each prompt asks for is checked against its schema in `schemas/`.
 - A placeholder is `{{name}}`. A part's placeholders are filled before it goes into its prompt.
 - No front matter (`---`) and no `[[wiki links]]`: the file is sent as written.
 
-The tests render every file here and fail on a placeholder written `{like_this}`, front matter, or a run of blank lines.
+The tests fail on a placeholder without two braces on each side, such as `{like_this}`, and on front matter.
 
 ## Pruning
 
