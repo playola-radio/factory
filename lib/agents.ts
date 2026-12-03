@@ -128,7 +128,7 @@ async function runClaude(call: StageCall): Promise<unknown> {
   if (call.canWrite) {
     // A hook command that is missing or cannot run only logs an error and lets the shell command run, so check it can.
     const guard = path.join(home, '.claude', 'hooks', 'destructive-guard')
-    if (!isExecutableFile(guard)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command, as an executable file. Install it from playola-skills.`)
+    if (!isExecutableFile(guard)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command, as an executable file. Install it from ai-skills.`)
     if (call.skills?.length) skillsFolder = linkSkills(home, call.skills)
   }
   let stdout: string
