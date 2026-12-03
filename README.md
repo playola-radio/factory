@@ -57,7 +57,7 @@ an optional `factory/config.json`:
 | `afterPush` | anything | | Ignored. |
 
 `factory build` reads the file from the base branch as GitHub has it, so a change takes effect once it is merged,
-from the next time a build starts or resumes. A repo without the file gets both defaults. Any other key or value is
+from the next time a build starts or resumes. A repo without the file gets every default. Any other key or value is
 an error: `factory status` lists it as a reason every design cannot be built, and `factory build` stops with the
 same message before it claims a design.
 

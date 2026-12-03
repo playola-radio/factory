@@ -63,6 +63,7 @@ function registerSignalHandlers(): void {
 
 function runProcess(command: string, args: string[], { cwd, prompt, traceFile, timeoutMs = STAGE_TIMEOUT_MS, env }: StageCall): Promise<string> {
   registerSignalHandlers()
+  savePrompt(traceFile, prompt)
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
     runningChildren.add(child)
@@ -99,8 +100,18 @@ function runProcess(command: string, args: string[], { cwd, prompt, traceFile, t
   })
 }
 
+function isExecutableFile(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK)
+    return fs.statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 // A folder holding only the listed skills, for --add-dir, so they load under the names repos use for them.
-function linkSkills(home: string, skills: string[]): string {
+function linkSkills(home: string, listed: string[]): string {
+  const skills = [...new Set(listed)]
   const source = (name: string) => path.join(home, '.claude', 'skills', name)
   const missing = skills.filter((name) => !fs.existsSync(source(name)))
   if (missing.length > 0) throw new Error(`factory/config.json lists skills that are not installed in ${path.join(home, '.claude', 'skills')}: ${missing.join(', ')}`)
@@ -115,9 +126,9 @@ async function runClaude(call: StageCall): Promise<unknown> {
   const home = call.env?.HOME ?? os.homedir()
   let skillsFolder: string | undefined
   if (call.canWrite) {
-    // A hook command that is missing only logs an error and lets the shell command run, so check it is there.
+    // A hook command that is missing or cannot run only logs an error and lets the shell command run, so check it can.
     const guard = path.join(home, '.claude', 'hooks', 'destructive-guard')
-    if (!fs.existsSync(guard)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command. Install it from playola-skills.`)
+    if (!isExecutableFile(guard)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command, as an executable file. Install it from playola-skills.`)
     if (call.skills?.length) skillsFolder = linkSkills(home, call.skills)
   }
   let stdout: string
@@ -126,7 +137,7 @@ async function runClaude(call: StageCall): Promise<unknown> {
       'claude',
       [
         '-p', '--model', call.model, '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
-        '--setting-sources', 'project,local', '--settings', CLAUDE_SETTINGS,
+        '--setting-sources', 'project,local', '--settings', CLAUDE_SETTINGS, '--strict-mcp-config',
         ...(skillsFolder ? ['--add-dir', skillsFolder] : []),
         ...(call.canWrite ? ['--permission-mode', 'bypassPermissions'] : ['--allowedTools', 'Read,Grep,Glob']),
       ],
@@ -156,10 +167,11 @@ async function runOutside(call: StageCall): Promise<unknown> {
 const RUNNERS = { claude: runClaude, outside: runOutside }
 
 // Keeps the exact prompt beside its trace. A step run again (a retry, a later attempt) keeps every earlier prompt too.
-function savePrompt(traceDir: string, step: string, prompt: string): void {
+function savePrompt(traceFile: string, prompt: string): void {
+  const stem = traceFile.replace(/\.jsonl$/, '')
   for (let attempt = 1; ; attempt++) {
     try {
-      fs.writeFileSync(path.join(traceDir, `${step}${attempt === 1 ? '' : `.${attempt}`}.prompt.md`), prompt, { flag: 'wx' })
+      fs.writeFileSync(`${stem}${attempt === 1 ? '' : `.${attempt}`}.prompt.md`, prompt, { flag: 'wx' })
       return
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -170,6 +182,5 @@ function savePrompt(traceDir: string, step: string, prompt: string): void {
 export function runAgent({ vendor, runDir, step, ...call }: AgentCall): Promise<unknown> {
   const traceDir = path.join(runDir, 'traces')
   fs.mkdirSync(traceDir, { recursive: true })
-  savePrompt(traceDir, step, call.prompt)
   return RUNNERS[vendor]({ ...call, traceFile: path.join(traceDir, `${step}.jsonl`) })
 }
