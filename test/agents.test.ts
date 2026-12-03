@@ -252,6 +252,7 @@ for (const [what, breakGuard] of [
 test('the factory Claude settings keep the destructive-command guard and leave out co-author lines', () => {
   const settings = JSON.parse(fs.readFileSync(FACTORY_CLAUDE_SETTINGS, 'utf8'))
   assert.deepEqual(settings.attribution, { commit: '', pr: '' })
+  assert.equal(settings.autoMemoryEnabled, false)
   assert.equal(settings.env.CLAUDE_CODE_DISABLE_1M_CONTEXT, '1')
   assert.deepEqual(settings.hooks.PreToolUse, [
     { matcher: 'Bash', hooks: [{ type: 'command', command: '"$HOME/.claude/hooks/destructive-guard"' }] },

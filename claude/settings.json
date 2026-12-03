@@ -1,5 +1,6 @@
 {
   "attribution": { "commit": "", "pr": "" },
+  "autoMemoryEnabled": false,
   "env": { "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1" },
   "hooks": {
     "PreToolUse": [

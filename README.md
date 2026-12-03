@@ -63,7 +63,7 @@ same message before it claims a design.
 
 ### What a Claude run reads
 
-Factory Claude runs read none of the owner's personal Claude setup: no `~/.claude/CLAUDE.md`, plugins, MCP servers,
+Factory Claude runs read none of the owner's personal Claude setup: no `~/.claude/CLAUDE.md`, auto memory, plugins, MCP servers,
 hooks or skills. They read the factory's prompt, the repo's own `CLAUDE.md` and project settings,
 [`claude/settings.json`](claude/settings.json) (the `destructive-guard` hook, no co-author lines) and the repo's
 `skills`. Each prompt sent is saved beside its trace as `~/.factory/runs/<run>/traces/<step>.prompt.md`.
