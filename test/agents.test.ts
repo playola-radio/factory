@@ -169,7 +169,11 @@ echo '{"type":"result","is_error":false,"structured_output":{"ok":true}}'
 `,
     { mode: 0o755 },
   )
-  const addSkill = (name: string) => fs.mkdirSync(path.join(home, '.claude', 'skills', name), { recursive: true })
+  const addSkill = (name: string) => {
+    const dir = path.join(home, '.claude', 'skills', name)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '')
+  }
   const call = {
     vendor: 'claude' as const,
     runDir: path.join(tmp, 'run'),
@@ -218,6 +222,14 @@ test('a Claude run that can write gets exactly the skills its repo lists, and th
 
 test('a Claude run refuses to start when a listed skill is not installed', async (t) => {
   const { call, args } = fakeClaude(t)
+
+  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing/)
+  assert.throws(args, /ENOENT/)
+})
+
+test('a Claude run refuses to start when a listed skill has no readable SKILL.md', async (t) => {
+  const { home, call, args } = fakeClaude(t)
+  fs.mkdirSync(path.join(home, '.claude', 'skills', 'pfw-testing'), { recursive: true })
 
   await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing/)
   assert.throws(args, /ENOENT/)

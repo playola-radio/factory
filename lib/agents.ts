@@ -100,9 +100,9 @@ function runProcess(command: string, args: string[], { cwd, prompt, traceFile, t
   })
 }
 
-function isExecutableFile(file: string): boolean {
+function hasFileMode(file: string, mode: number): boolean {
   try {
-    fs.accessSync(file, fs.constants.X_OK)
+    fs.accessSync(file, mode)
     return fs.statSync(file).isFile()
   } catch {
     return false
@@ -113,7 +113,7 @@ function isExecutableFile(file: string): boolean {
 function linkSkills(home: string, listed: string[]): string {
   const skills = [...new Set(listed)]
   const source = (name: string) => path.join(home, '.claude', 'skills', name)
-  const missing = skills.filter((name) => !fs.existsSync(source(name)))
+  const missing = skills.filter((name) => !hasFileMode(path.join(source(name), 'SKILL.md'), fs.constants.R_OK))
   if (missing.length > 0) throw new Error(`factory/config.json lists skills that are not installed in ${path.join(home, '.claude', 'skills')}: ${missing.join(', ')}`)
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-skills-'))
   fs.mkdirSync(path.join(folder, '.claude', 'skills'), { recursive: true })
@@ -128,7 +128,7 @@ async function runClaude(call: StageCall): Promise<unknown> {
   if (call.canWrite) {
     // A hook command that is missing or cannot run only logs an error and lets the shell command run, so check it can.
     const guard = path.join(home, '.claude', 'hooks', 'destructive-guard')
-    if (!isExecutableFile(guard)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command, as an executable file. Install it from ai-skills.`)
+    if (!hasFileMode(guard, fs.constants.X_OK)) throw new Error(`Claude runs that can write need ${guard}, which claude/settings.json runs before every shell command, as an executable file. Install it from ai-skills.`)
     if (call.skills?.length) skillsFolder = linkSkills(home, call.skills)
   }
   let stdout: string
