@@ -223,7 +223,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
   const writer = (schemaName: string, cwd: string, prompt: string, step: string) => {
     const tmpdir = scratchDir(worktreesDir, cwd)
     fs.mkdirSync(tmpdir, { recursive: true })
-    return runAgent({ vendor: 'claude', model, prompt, schemaFile: schema(schemaName), cwd, runDir, step, canWrite: true, timeoutMs: IMPLEMENT_TIMEOUT_MS, env: { ...actorGitEnv, TMPDIR: tmpdir } })
+    return runAgent({ vendor: 'claude', model, prompt, schemaFile: schema(schemaName), cwd, runDir, step, canWrite: true, skills: config.skills, timeoutMs: IMPLEMENT_TIMEOUT_MS, env: { ...actorGitEnv, TMPDIR: tmpdir } })
   }
   const reviewer = (schemaName: string, cwd: string, prompt: string, step: string) =>
     runAgent({ vendor: 'outside', model: DEFAULT_MODEL.outside, prompt, schemaFile: schema(schemaName), cwd, runDir, step, timeoutMs: REVIEW_TIMEOUT_MS })

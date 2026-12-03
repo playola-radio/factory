@@ -13,7 +13,7 @@ function checkout(config?: string) {
   return dir
 }
 const read = (config: unknown) => readRepoConfig(checkout(JSON.stringify(config)))
-const DEFAULTS = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+const DEFAULTS = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, skills: [] }
 
 test('a repo with no config file is approved by briankeane and reviewed by Greptile', () => {
   assert.deepEqual(readRepoConfig(checkout()), DEFAULTS)
@@ -24,16 +24,20 @@ test('a config file holding only afterPush changes nothing', () => {
 })
 
 test('a repo can name its approver and have no review bot', () => {
-  assert.deepEqual(read({ approver: 'someone', reviewBot: null }), { approver: 'someone', reviewBot: null })
+  assert.deepEqual(read({ approver: 'someone', reviewBot: null }), { approver: 'someone', reviewBot: null, skills: [] })
 })
 
 test('a key left out takes its default', () => {
-  assert.deepEqual(read({ approver: 'someone' }), { approver: 'someone', reviewBot: REVIEW_BOTS.greptile })
-  assert.deepEqual(read({ reviewBot: null }), { approver: 'briankeane', reviewBot: null })
+  assert.deepEqual(read({ approver: 'someone' }), { ...DEFAULTS, approver: 'someone' })
+  assert.deepEqual(read({ reviewBot: null }), { ...DEFAULTS, reviewBot: null })
   assert.deepEqual(read({ reviewBot: 'greptile' }), DEFAULTS)
 })
 
-const ALLOWED = /Allowed keys: "approver" \(a GitHub login\), "reviewBot" \("greptile" or null\), "afterPush" \(ignored\)\./
+test('a repo can list the skills its Claude runs may use', () => {
+  assert.deepEqual(read({ skills: ['pfw-testing', 'ux-evidence'] }), { ...DEFAULTS, skills: ['pfw-testing', 'ux-evidence'] })
+})
+
+const ALLOWED = /Allowed keys: "approver" \(a GitHub login\), "reviewBot" \("greptile" or null\), "skills" \(names of skills in ~\/\.claude\/skills\), "afterPush" \(ignored\)\./
 
 for (const [what, config, names] of [
   ['an unknown key', '{ "aprover": "someone" }', /"aprover"/],
@@ -44,6 +48,9 @@ for (const [what, config, names] of [
   ['a blank approver', '{ "approver": " " }', /approver.*" "/],
   ['an approver with a space after it', '{ "approver": "someone " }', /approver.*"someone "/],
   ['an approver that is null', '{ "approver": null }', /approver.*null/],
+  ['skills that are not a list', '{ "skills": "pfw-testing" }', /skills.*"pfw-testing"/],
+  ['a skill name that reaches outside the skills folder', '{ "skills": ["../hooks"] }', /skills.*"\.\.\/hooks"/],
+  ['a skill name that is not a string', '{ "skills": [7] }', /skills.*7/],
   ['a JSON array', '["someone"]', /\["someone"\]/],
   ['a bare null', 'null', /null/],
   ['a file that is not JSON', '{ approver }', /JSON/],

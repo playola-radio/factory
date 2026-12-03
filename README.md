@@ -15,8 +15,8 @@ place in the plan, e.g. `chore: fetch the changes (PR 2/5)`; a single-PR plan's 
 
 ## Install
 
-Needs Node 24+, `git`, the GitHub CLI (`gh`), the `claude` CLI, and `outside-voice` (installed from
-[ai-skills](https://github.com/playola-radio/ai-skills)). The reviewing agent runs on whichever provider
+Needs Node 24+, `git`, the GitHub CLI (`gh`), the `claude` CLI, and `outside-voice` and the
+`~/.claude/hooks/destructive-guard` hook (both installed from [ai-skills](https://github.com/playola-radio/ai-skills)). The reviewing agent runs on whichever provider
 `~/.config/outside-voice.conf` names.
 
 ```bash
@@ -42,7 +42,8 @@ factory abandon <repo-path>                    # give up the design in progress
 
 ## Repo settings
 
-A repo can say who approves its pull requests and which review bot it uses in an optional `factory/config.json`:
+A repo can say who approves its pull requests, which review bot it uses and which skills its Claude runs may use in
+an optional `factory/config.json`:
 
 ```json
 { "approver": "briankeane", "reviewBot": "greptile" }
@@ -52,12 +53,20 @@ A repo can say who approves its pull requests and which review bot it uses in an
 |---|---|---|---|
 | `approver` | a GitHub login, with no spaces | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
 | `reviewBot` | `"greptile"` or `null` | `"greptile"` | The review bot: its failed checks are not counted, and it is asked to review again when a fix is pushed and its score was below 4 out of 5. `null` means the repo has no review bot: every failed check counts and no bot is asked to review again. |
+| `skills` | a list of skill names | `[]` | The skills in `~/.claude/skills` that the factory's Claude runs may use, such as the ones the repo's `CLAUDE.md` asks for. A build stops if one is not installed. |
 | `afterPush` | anything | | Ignored. |
 
 `factory build` reads the file from the base branch as GitHub has it, so a change takes effect once it is merged,
-from the next time a build starts or resumes. A repo without the file gets both defaults. Any other key or value is
+from the next time a build starts or resumes. A repo without the file gets every default. Any other key or value is
 an error: `factory status` lists it as a reason every design cannot be built, and `factory build` stops with the
 same message before it claims a design.
+
+### What a Claude run reads
+
+Factory Claude runs read none of the owner's personal Claude setup: no `~/.claude/CLAUDE.md`, auto memory, plugins, MCP servers,
+hooks or skills. They read the factory's prompt, the repo's own `CLAUDE.md` and project settings,
+[`claude/settings.json`](claude/settings.json) (the `destructive-guard` hook, no co-author lines) and the repo's
+`skills`. Each prompt sent is saved beside its trace as `~/.factory/runs/<run>/traces/<step>.prompt.md`.
 
 ### Evidence
 

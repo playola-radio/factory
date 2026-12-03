@@ -187,7 +187,7 @@ test('the repository is identified the same way from either kind of address', ()
   assert.equal(repoIdFromRemote('https://github.com/owner/app'), 'owner/app')
 })
 
-const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile }
+const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, skills: [] }
 
 function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, actor = DEFAULT_ACTOR) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
@@ -408,12 +408,17 @@ require('node:child_process').execFileSync('git', ['commit', '--allow-empty', '-
 console.log(JSON.stringify({ type: 'result', structured_output: {} }))
 `, { mode: 0o755 })
   const workshop = realWorkshop(clone, 'owner/app', path.join(tmp, 'worktrees'), path.join(tmp, 'run'), 'model', DEFAULT_CONFIG, OTHER_BOT)
-  const previousPath = process.env.PATH
+  const home = path.join(tmp, 'home')
+  fs.mkdirSync(path.join(home, '.claude', 'hooks'), { recursive: true })
+  fs.writeFileSync(path.join(home, '.claude', 'hooks', 'destructive-guard'), '#!/bin/sh\n', { mode: 0o755 })
+  const { PATH: previousPath, HOME: previousHome } = process.env
   process.env.PATH = `${bin}:${previousPath}`
+  process.env.HOME = home
   try {
     await workshop.implement(clone, 'prompt', 'implement')
   } finally {
     process.env.PATH = previousPath
+    process.env.HOME = previousHome
   }
   assert.equal(log('%s / %an <%ae> / %cn <%ce>'), `built / ${OTHER_BOT_WROTE}`)
 })
