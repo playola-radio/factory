@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { DEFAULT_MODEL, NO_DELEGATION } from './agents.ts'
+import { DEFAULT_MODEL } from './agents.ts'
 import { ensureDiskSpace } from './build.ts'
 import type { World } from './build.ts'
 import { readDesign } from './design.ts'
@@ -42,7 +42,7 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     pr_title: pr.title,
     base: claim.base,
     branch: report.branch,
-    no_delegation: NO_DELEGATION.outside,
+    no_delegation: renderPrompt('parts/no-delegation-outside', {}),
   }
   const rounds: GateRound[] = []
   const end = (state: GateReport['state'], problems: string[] = []): GateReport => {

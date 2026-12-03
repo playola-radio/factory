@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { DEFAULT_MODEL, NO_DELEGATION, OTHER_VENDOR, runAgent } from '../lib/agents.ts'
+import { DEFAULT_MODEL, OTHER_VENDOR, runAgent } from '../lib/agents.ts'
 import { readDesign } from '../lib/design.ts'
 import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/build.ts'
@@ -71,7 +71,7 @@ async function finalize(repoArg: string, numberArg: string | undefined, options:
   const runsDir = path.join(HOME, 'runs')
   const runDir = path.join(runsDir, `${path.basename(repo)}-${design.name}-${stamp}`)
   const earlier = earlierReviews(runsDir, path.basename(repo), design.name)
-  const values = { ...designValues(design), no_delegation: NO_DELEGATION[vendor], earlier_findings: describeEarlierReviews(earlier) }
+  const values = { ...designValues(design), no_delegation: renderPrompt(`parts/no-delegation-${vendor}`, {}), earlier_findings: describeEarlierReviews(earlier) }
   const report = await finalizePlan(
     repo,
     design,

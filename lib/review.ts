@@ -10,12 +10,6 @@ import type { ReviewItem, Workshop } from './workshop.ts'
 const MAX_BOT_ROUNDS = 3
 const RE_REVIEW_BELOW = 4
 
-const SITUATION = {
-  open: 'the pull request is open and waiting on what is below.',
-  conflicts: 'the latest `{base}` was merged into this branch and left conflicts. Resolve them first, keeping both sides\' intent, and commit the merge.',
-  merged: 'the owner approved this pull request and it has already been merged, so nothing more can be pushed. Answer each item and change no file.',
-}
-
 // Stays with one open PR until it is merged or closed: fixes or answers what reviewers say, and merges once the owner approves.
 export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, world: World, workshop: Workshop): Promise<PrReport> {
   const { worktree, branch } = report
@@ -35,7 +29,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     record(state === 'fix failed' ? 'pr needs attention' : `pr ${state}`, saved)
     return saved
   }
-  const ask = async (items: ReviewItem[], failedChecks: string[], situation: keyof typeof SITUATION, head: string) => {
+  const ask = async (items: ReviewItem[], failedChecks: string[], situation: 'open' | 'conflicts' | 'merged', head: string) => {
     for (const item of items) if (item.fromOwner) workshop.acknowledge(item)
     const labelled = items.map((item, index) => ({ label: `R${index + 1}`, item }))
     const wave = await workshop.answerReview(
@@ -47,7 +41,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
         pr_url: url,
         base: claim.base,
         branch,
-        situation: SITUATION[situation].replace('{base}', claim.base),
+        situation: renderPrompt(`parts/situation-${situation}`, { base: claim.base }),
         items: labelled.map(({ label, item }) => `- **${label}** [${item.fromOwner ? 'owner' : 'bot'}]${item.where ? ` \`${item.where}\`` : ''}\n${item.text.replace(/^/gm, '  > ')}`).join('\n\n') || 'none',
         failed_checks: failedChecks.join(', ') || 'none',
       }),
