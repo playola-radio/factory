@@ -24,11 +24,6 @@ export const DEMO_OFF = 'demo env does not enable this feature:'
 // The progress suffix a PR was opened under; its total is whatever the plan's length was then, so it is dropped before titles are compared.
 const PROGRESS_SUFFIX = / \(PR \d+\/\d+\)$/
 
-const MERGE_NOTE = {
-  merged: 'The latest `{base}` has been merged in cleanly.',
-  conflicts: 'Merging the latest `{base}` left conflicts. Resolve them first, keeping both sides\' intent, and commit the merge.',
-}
-
 // Builds PR after PR, each cut from the base branch once the one before it has merged there.
 export async function buildDesign(prs: PlannedPr[], claim: Claim, world: World, workshop: Workshop): Promise<PrBuildReport> {
   for (;;) {
@@ -119,7 +114,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   const prompt = previous && merge
     ? renderPrompt('finish', {
         ...values,
-        merge_note: MERGE_NOTE[merge].replace('{base}', claim.base),
+        merge_note: renderPrompt(`parts/merge-${merge}`, { base: claim.base }),
         last_summary: previous.implementation.summary,
         problems: previous.problems.map((problem) => `- ${problem}`).join('\n'),
       })

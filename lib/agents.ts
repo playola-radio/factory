@@ -14,10 +14,6 @@ const CLAUDE_SETTINGS = path.join(import.meta.dirname, '..', 'claude', 'settings
 export const OTHER_VENDOR: Record<Vendor, Vendor> = { claude: 'outside', outside: 'claude' }
 // For the outside vendor the "model" is an outside-voice tier; the provider and model live in its config.
 export const DEFAULT_MODEL: Record<Vendor, string> = { claude: 'opus', outside: 'heavy' }
-export const NO_DELEGATION: Record<Vendor, string> = {
-  claude: 'Do this work yourself in this Claude session. Do NOT hand any of it to another AI tool (`outside-voice`, `codex`, `agy` or similar), and do not invoke skills.',
-  outside: 'Do not read or follow files under `~/.claude/` or `.claude/skills/`.',
-}
 
 interface StageCall {
   model: string

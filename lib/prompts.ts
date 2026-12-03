@@ -9,7 +9,7 @@ export function renderPrompt(name: string, values: Record<string, string>): stri
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
     if (!(key in values)) throw new Error(`Prompt ${name} needs a value for ${key}`)
     return values[key]
-  })
+  }).trim()
 }
 
 export function designValues(design: Design): Record<string, string> {
