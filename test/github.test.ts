@@ -73,6 +73,12 @@ test('a given base is used without looking at branches', async () => {
   assert.ok(!w.calls.some((c) => c.path.includes('/branches/')))
 })
 
+test('a base with a slash is sent encoded', async () => {
+  const w = healthy({ '/repos/o/n/commits/release%2F2.0': { status: 200, body: { sha: SHA } } })
+  const reading = await readRepo('o/n', 'release/2.0', false, w.deps)
+  assert.equal(reading.state === 'read' && reading.facts.base, 'release/2.0')
+})
+
 test('facts carry the API spelling, push right, files read at the sha, demo and canvas', async () => {
   const reading = await readRepo('o/n', null, false, healthy().deps)
   assert.equal(reading.state, 'read')

@@ -156,9 +156,10 @@ const execFileAsync = promisify(execFile)
 export function realClone(token: () => Promise<string>): OnboardEffects['clone'] {
   return async (url, dest) => {
     const secret = await token()
+    const { FACTORY_REPORT_TOKEN: _, ...env } = process.env
     try {
       await execFileAsync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'clone', url, dest], {
-        env: { ...process.env, GH_TOKEN: secret },
+        env: { ...env, GH_TOKEN: secret },
         timeout: 10 * 60_000,
       })
     } catch (error) {

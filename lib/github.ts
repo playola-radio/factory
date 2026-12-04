@@ -54,7 +54,7 @@ async function repoInfo(repo: string, token: string, deps: GithubDeps): Promise<
 }
 
 async function commitSha(repo: string, base: string, token: string, deps: GithubDeps): Promise<string | Reading> {
-  const answer = await request(`/repos/${repo}/commits/${base}`, JSON_TYPE, [404, 409, 422], token, deps)
+  const answer = await request(`/repos/${repo}/commits/${encodeURIComponent(base)}`, JSON_TYPE, [404, 409, 422], token, deps)
   if (answer.status === 409) return { state: 'empty' }
   if (answer.status === 404 || answer.status === 422) return { state: 'no base' }
   return (JSON.parse(answer.text) as { sha: string }).sha

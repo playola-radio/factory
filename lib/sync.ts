@@ -244,13 +244,18 @@ export function repoIdOfClone(repoPath: string): string {
 
 // Each running repo as GitHub names it, read afresh so a repo added while the watcher runs is included.
 export function watchedRepos(repos: RepoConfig[], log: (message: string) => void): Watched[] {
+  const seen = new Set<string>()
   return repos.flatMap(({ path: repoPath, base }) => {
+    let repo: string
     try {
-      return [{ repo: repoIdOfClone(repoPath), base }]
+      repo = repoIdOfClone(repoPath)
     } catch (error) {
       log(`repo checks: cannot read the origin of ${repoPath}: ${(error as Error).message.split('\n')[0]}`)
       return []
     }
+    if (seen.has(repo.toLowerCase())) return []
+    seen.add(repo.toLowerCase())
+    return [{ repo, base }]
   })
 }
 

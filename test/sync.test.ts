@@ -9,7 +9,7 @@ import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
 import type { Claim, FactoryEvent, PrReport, Store } from '../lib/store.ts'
-import { previewBody, realSyncEffects, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
@@ -380,3 +380,14 @@ test('real effects notice new check results and answers, and see a repo added to
   assert.equal(effects.repos().length, 1)
 })
 
+
+test('two clones of one repo are checked once, on the first one\'s base', () => {
+  const clones = ['OWNER/app', 'owner/app'].map((name) => {
+    const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-clone-'))
+    execFileSync('git', ['-C', clone, 'init', '-q'])
+    execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', `https://github.com/${name}.git`])
+    return clone
+  })
+  const watched = watchedRepos([{ path: clones[0], base: 'main' }, { path: clones[1], base: 'develop' }], () => {})
+  assert.deepEqual(watched, [{ repo: 'OWNER/app', base: 'main' }])
+})
