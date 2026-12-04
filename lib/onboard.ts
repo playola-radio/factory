@@ -153,6 +153,7 @@ export function realClone(token: () => Promise<string>): OnboardEffects['clone']
     try {
       await execFileAsync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'clone', url, dest], {
         env: { ...process.env, GH_TOKEN: secret },
+        timeout: 10 * 60_000,
       })
     } catch (error) {
       fs.rmSync(dest, { recursive: true, force: true })
