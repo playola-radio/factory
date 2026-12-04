@@ -26,7 +26,7 @@ const cut = (text: string, limit: number) => (text.length <= limit ? text : `${t
 export function requirements(bot: string): Requirement[] {
   return [
     { id: 'marge_watson_push', title: 'Push access', description: `${cut(bot, 39)} can push branches and open pull requests.`, scope: 'github' },
-    { id: 'greptile', title: 'Greptile', description: 'Greptile reviews the repo’s pull requests.', scope: 'github' },
+    { id: 'greptile', title: 'Greptile', description: "Greptile reviews the repo's pull requests.", scope: 'github' },
     { id: 'agent_instructions', title: 'Agent instructions', description: 'A CLAUDE.md or AGENTS.md at the root of the base branch, telling agents how the repo works.', scope: 'repo' },
     { id: 'qa_section', title: 'QA section', description: 'A “## QA” section in CLAUDE.md or AGENTS.md: how to run the tests and the linter, and how to record proof a change works.', scope: 'repo' },
     { id: 'demo_environment', title: 'Demo environment', description: 'factory/DEMO.md: one command that brings up a safe demo of the app that agents record their proof against.', scope: 'repo' },
