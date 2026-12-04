@@ -102,6 +102,29 @@ LLM, a GitHub App, another company's API), that PR also ships a local stand-in f
 503). Before recording, the implementer confirms the feature is on; if the demo cannot turn it on, it reports
 `demo env does not enable this feature: <what is missing>` and the build stops at once instead of retrying.
 
+## Repo requirements
+
+For each repo it watches, the factory checks what it needs to build there: the checks run against the base branch on
+GitHub as the bot account, when the watcher starts, when the base moves and every 15 minutes. A failing check never
+stops a build; it is reported to the report server, which shows what to fix.
+
+| Requirement | Met when |
+|---|---|
+| Push access | the bot can push branches and open pull requests |
+| Greptile | Greptile has reviewed a pull request in the repo, or the owner said it is installed |
+| Agent instructions | `CLAUDE.md` or `AGENTS.md` is at the root of the base branch |
+| QA section | one of those has a `## QA` section: how to run tests and the linter, and how to record proof |
+| Demo environment | `factory/DEMO.md` is there |
+| Design canvas | `design/` holds a `.pen` file |
+
+The report server can also ask the factory to add a repo. If it passes every check, the factory clones it, adds it to
+`watch.json` and starts building there without a restart.
+
+Files in `$FACTORY_HOME`: `repo-checks.json` (the latest result per repo), `onboard.json` (answers to add requests,
+kept 7 days) and `repos/<owner>/<name>` (the clones it made). `factory sync-preview` prints what the next push would
+carry for the repos in `watch.json`, checking them live, without sending, writing or cloning anything.
+[docs/reporting.md](docs/reporting.md) has the contract.
+
 ## Disk space
 
 `factory build` needs room to work — in a repo with large builds, one design can use tens of GB of worktrees and

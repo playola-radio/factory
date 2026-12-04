@@ -31,11 +31,12 @@ Answer `204` with no body, and only once everything in the push is stored:
 2. **Then the latest state** (`catalog` and `snapshot`), replacing the one before. Note the server's own time with
    it: the body has no send time, and that is how to tell when the factory last reported.
 
-The factory looks only at the status. It ignores the body, and any status other than `204` is a failure, which it
-logs and resends a minute later. The contract's other answers are:
+The factory looks at the status, and at the body only of a `200`. Any status other than `204` or `200` is a failure,
+which it logs and resends a minute later. The contract's other answers are:
 
 | Status | Body | When |
 |---|---|---|
+| 200 | `{ "onboardRequests": [ … ] }` | Instead of `204`, when people asked to add repos. Stored exactly as for `204`. See "Repo requirements". |
 | 401 | `{ "error": "unauthorized" }` | The header is missing or wrong, or the server has no token set. Check it before reading the body, comparing digests in constant time. |
 | 400 | `{ "error": "invalid_sync" }` | The body is not a JSON object or breaks a rule below. Store nothing. |
 | 413 | `{ "error": "invalid_sync" }` | The body is over 5 MB. Store nothing. |
@@ -236,3 +237,30 @@ A report over 256 KiB is sent as `{ "omitted": "<why>" }` instead.
 Text in events and reports comes from agents and tools and is sent as it is. It can hold characters some databases
 refuse (PostgreSQL's `text` and `jsonb` take neither NUL nor a lone UTF-16 surrogate): replace them before storing,
 or that push fails on every resend.
+
+## Repo requirements
+
+`catalog.requirements`, `snapshot.repos` and `onboardResults` carry what the factory knows about whether each repo
+meets what it needs to build there, and answer requests to add repos. They are sent only when the watcher can check
+repos, and `requirements` and `repos` always go together. The code is right where this section and it disagree:
+`lib/requirements.ts` is the list, `lib/syncRules.ts` the limits every body is checked against before it is sent, and
+`lib/onboard.ts` how an add request is handled.
+
+- **`catalog.requirements`**: the list of things a repo needs, each with an `id`, `title`, `description` and `scope`
+  (`repo` for what is in the repo's own files, `github` for what needs a person on GitHub). The factory owns the list;
+  show whatever the latest push says.
+- **`snapshot.repos`**: one entry per watched repo: `repo`, `base`, the base's commit (`baseSha`), when it was last
+  checked (`checkedAt`), one `check` per requirement (`pass` or `fail`, with a `detail` and, for a failing `github`
+  requirement, a `step` to follow) and a `fixPrompt` that is set exactly when a `repo` requirement fails. A repo not
+  checked yet has `null` for `baseSha`, `checkedAt` and `fixPrompt`, and no checks.
+- **`onboardResults`**: answers to add requests, at most 20 per push, each with the request's `id` and an `outcome`:
+  `added`, `not_added` (with the checks and fix prompt) or `cannot_open` (the repo is missing, hidden from the bot or
+  empty).
+
+Answer `200` with `{ "onboardRequests": [ { "id", "repo", "greptileInstalled" } ] }` to ask for a repo to be added
+(`id` a UUID, `repo` as `owner/name`). List a request on every reply until its answer arrives or you give up on it.
+
+An answer is resent on every push until a push carrying it gets `200` or `204`, so the server must ignore an answer it
+already stored. The factory keeps answers for 7 days.
+
+`factory sync-preview` prints the body the next push would carry, with the history left out, without sending it.

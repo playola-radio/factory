@@ -11,7 +11,13 @@ import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/b
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
-import { realSyncEffects, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, repoIdOfClone, syncLoop, watchedRepos } from '../lib/sync.ts'
+import type { SyncEffects } from '../lib/sync.ts'
+import { realGithubDeps, readRepo } from '../lib/github.ts'
+import { checkLoop, fileResultStore, repoEntries } from '../lib/repos.ts'
+import type { ResultStore, StoredResult } from '../lib/repos.ts'
+import { createOnboarder, realClone } from '../lib/onboard.ts'
+import { evaluate, lostAccessCheck, requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
 import { baseView, realWorkshop } from '../lib/workshop.ts'
@@ -42,7 +48,11 @@ const USAGE = `Usage:
                                   SIGTERM; a repo whose build exits non-zero is left until the watcher restarts;
                                   reports every change, and a heartbeat each minute, to the report server
                                   (FACTORY_REPORT_TOKEN turns it on; FACTORY_REPORT_URL is the server's address, with MARGE_API_URL
-                                  still accepted in its place)
+                                  still accepted in its place); with it on, also checks every watched repo against the
+                                  repo requirements and answers marge's add requests
+  factory sync-preview [--config <path>]
+                                  print the body a push would carry, checking every watched repo live on GitHub,
+                                  without sending, writing or cloning anything (needs no FACTORY_REPORT_TOKEN)
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -89,6 +99,48 @@ async function finalize(repoArg: string, numberArg: string | undefined, options:
   if (report.state === 'review found problems') saveReviewFindings(runDir, report.findings)
   if (report.state === 'finished') saveReviewFindings(runDir, report.remainingFindings)
   return { ...report, design: design.name, reviewer, runDir }
+}
+
+// The push body for the real watch.json, with every repo read live and nothing sent or written.
+async function syncPreview(configPath: string): Promise<string> {
+  if (!fs.existsSync(configPath)) throw new Error(`No watch config at ${configPath}. Create it or pass --config.`)
+  const config = loadWatchConfig(fs.readFileSync(configPath, 'utf8'), realIsGitClone, os.homedir())
+  const bot = readSettings(HOME).githubActor.login
+  const github = realGithubDeps(bot)
+  const stored = fileResultStore(path.join(HOME, 'repo-checks.json'))
+  const found = new Map<string, StoredResult | null>()
+  const results: ResultStore = {
+    get: (repo) => found.get(repo.toLowerCase()) ?? null,
+    put: (repo, result) => void found.set(repo.toLowerCase(), result),
+    greptile: (repo) => stored.greptile(repo),
+    attest: () => {},
+  }
+  const list = requirements(bot)
+  const log = (message: string) => console.error(message)
+  const watched = watchedRepos(config.repos, repoIdOfClone, log)
+  for (const { repo, base } of watched) {
+    try {
+      const reading = await readRepo(repo, base, results.greptile(repo), github)
+      const checkedAt = new Date().toISOString()
+      if (reading.state === 'missing') results.put(repo, { base, sha: '', checkedAt, checks: [lostAccessCheck(repo, bot)], fixPrompt: null, greptile: false })
+      else if (reading.state === 'read') results.put(repo, { base, sha: reading.facts.sha, checkedAt, ...evaluate(reading.facts, bot, 'watched'), greptile: reading.facts.greptile })
+    } catch (error) {
+      log(`repo checks: ${repo}: ${(error as Error).message}`)
+    }
+  }
+  const effects: SyncEffects = {
+    store: diskStore(HOME),
+    signature: () => '',
+    repos: () => [],
+    post: () => Promise.reject(new Error('sync-preview never posts')),
+    onboarding: () => ({ requirements: list, repos: repoEntries(watched, results, list, log), answers: [] }),
+    received: () => {},
+    delivered: () => {},
+    now: () => new Date(),
+    sleep: async () => {},
+    log,
+  }
+  return previewBody(effects)
 }
 
 async function main() {
@@ -177,11 +229,41 @@ async function main() {
     })
     const effects = realWatchEffects(import.meta.filename)
     const paused: Paused = new Map()
-    const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log)
+    const { githubActor } = readSettings(HOME)
+    const bot = githubActor.login
+    const github = realGithubDeps(bot)
+    const results = fileResultStore(path.join(HOME, 'repo-checks.json'))
+    const list = requirements(bot)
+    const onboarder = createOnboarder({
+      github,
+      store: results,
+      bot,
+      home: HOME,
+      configPath,
+      running: config.repos,
+      repoIdOf: repoIdOfClone,
+      isGitClone: realIsGitClone,
+      homeDir: os.homedir(),
+      clone: realClone(github.token),
+      now: () => new Date(),
+      log: effects.log,
+    })
+    const checking = Boolean(process.env.FACTORY_REPORT_TOKEN?.trim())
+    const source = checking ? { list, results, onboarder, repoIdOf: repoIdOfClone } : undefined
+    const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log, source)
+    const checker = checking
+      ? checkLoop({ watched: () => watchedRepos(config.repos, repoIdOfClone, effects.log), github, store: results, bot, now: () => new Date(), sleep: effects.sleep, log: effects.log }, stop).catch((error) => effects.log(`Stopped checking repos: ${error.message}`))
+      : Promise.resolve()
     await Promise.all([
       watch(config, effects, stop, paused),
       syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to the report server: ${error.message}`)),
+      checker,
     ])
+    await onboarder.idle()
+    return
+  }
+  if (command === 'sync-preview' && rest.length === 0) {
+    console.log(await syncPreview(values.config || path.join(HOME, 'watch.json')))
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)

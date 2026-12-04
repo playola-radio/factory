@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 
 import { CATALOG } from '../lib/snapshot.ts'
@@ -12,6 +13,9 @@ import { previewBody, realSyncEffects, syncLoop } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
+import type { Onboarder } from '../lib/onboard.ts'
+import type { ResultStore } from '../lib/repos.ts'
+import type { RepoConfig } from '../lib/watch.ts'
 import type { OnboardRequest, OnboardResult, RepoEntry } from '../lib/syncRules.ts'
 
 const RUN = '98093cbb-16c0-43a9-b026-cc9b1d91c47a'
@@ -360,4 +364,24 @@ test('previewBody is the push body with no events or artifacts, and posts and de
   assert.equal(body.onboardResults.length, 1)
   assert.equal(text, JSON.stringify(body, null, 2))
   assert.equal(calls, 0)
+})
+
+test('real effects notice new check results and answers, and see a repo added to the shared list later', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-'))
+  const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-clone-'))
+  execFileSync('git', ['-C', clone, 'init', '-q'])
+  execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://github.com/owner/app.git'])
+  const running: RepoConfig[] = []
+  const onboarder: Onboarder = { receive: () => {}, answers: () => [], delivered: () => {}, idle: async () => {} }
+  const effects = realSyncEffects(home, diskStore(home), running, new Map(), async () => {}, () => {}, { list: [], results: {} as ResultStore, onboarder, repoIdOf: () => 'owner/app' })
+  const before = effects.signature()
+  fs.writeFileSync(path.join(home, 'repo-checks.json'), '{}')
+  const afterChecks = effects.signature()
+  fs.writeFileSync(path.join(home, 'onboard.json'), '{"a":1}')
+  const afterAnswer = effects.signature()
+  assert.notEqual(afterChecks, before)
+  assert.notEqual(afterAnswer, afterChecks)
+  assert.equal(effects.repos().length, 0)
+  running.push({ path: clone, base: 'develop' })
+  assert.equal(effects.repos().length, 1)
 })

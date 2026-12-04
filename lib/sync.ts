@@ -7,6 +7,9 @@ import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
+import type { Onboarder } from './onboard.ts'
+import { repoEntries } from './repos.ts'
+import type { ResultStore, Watched } from './repos.ts'
 import type { Requirement } from './requirements.ts'
 import { MAX_RESULTS, UTC, UUID, answerProblem, checkRequirements, cleanRepos, readRequests } from './syncRules.ts'
 import type { OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
@@ -224,15 +227,45 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
   }
 }
 
+export interface OnboardingSource {
+  list: Requirement[]
+  results: ResultStore
+  onboarder: Onboarder
+  repoIdOf(repoPath: string): string
+}
+
+export function repoIdOfClone(repoPath: string): string {
+  return repoIdFromRemote(execFileSync('git', ['-C', repoPath, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim())
+}
+
+// Each running repo as GitHub names it, read afresh so a repo added while the watcher runs is included.
+export function watchedRepos(repos: RepoConfig[], repoIdOf: (repoPath: string) => string, log: (message: string) => void): Watched[] {
+  return repos.flatMap(({ path: repoPath, base }) => {
+    try {
+      return [{ repo: repoIdOf(repoPath), base }]
+    } catch (error) {
+      log(`repo checks: cannot read the origin of ${repoPath}: ${(error as Error).message.split('\n')[0]}`)
+      return []
+    }
+  })
+}
+
+// The size and modified time of a file, or a fixed mark when it is not there.
+function fileMark(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  return stat ? `${stat.size}:${stat.mtimeMs}` : 'none'
+}
+
 // The real world for the sender: the factory's store and log, the watched repos and the network.
-export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log']): SyncEffects {
+export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource): SyncEffects {
   const events = path.join(home, 'events.jsonl')
+  const watched = () => watchedRepos(repos, onboarding!.repoIdOf, log)
   return {
     store,
-    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused]]),
+    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json'))]),
     repos: () =>
       repos.map((repo) => {
-        const id = repoIdFromRemote(execFileSync('git', ['-C', repo.path, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim())
+        const id = repoIdOfClone(repo.path)
         const claim = store.claimFor(id)
         return {
           claim,
@@ -258,9 +291,9 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
       const reply = await response.json().catch(() => null)
       return { status: response.status, reply }
     },
-    onboarding: () => null,
-    received: () => {},
-    delivered: () => {},
+    onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list, log), answers: onboarding.onboarder.answers() },
+    received: (requests) => onboarding?.onboarder.receive(requests),
+    delivered: (ids) => onboarding?.onboarder.delivered(ids),
     now: () => new Date(),
     sleep,
     log,
