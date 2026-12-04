@@ -8,9 +8,11 @@ import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
 import type { Claim, FactoryEvent, PrReport, Store } from '../lib/store.ts'
-import { realSyncEffects, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, syncLoop } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
+import type { Requirement } from '../lib/requirements.ts'
+import type { OnboardRequest, OnboardResult, RepoEntry } from '../lib/syncRules.ts'
 
 const RUN = '98093cbb-16c0-43a9-b026-cc9b1d91c47a'
 const START = Date.parse('2026-11-23T12:00:00.000Z')
@@ -22,11 +24,13 @@ interface Push {
   at: number
   url: string
   token: string
-  body: { catalog: unknown; snapshot: { builds: { runId: string }[]; counts: unknown }; events: Record<string, unknown>[]; artifacts: Record<string, unknown>[] }
+  body: { catalog: { requirements?: unknown }; snapshot: { builds: { runId: string }[]; counts: unknown; repos?: unknown }; events: Record<string, unknown>[]; artifacts: Record<string, unknown>[]; onboardResults?: { id: string }[] }
 }
 
+interface Onboarding { requirements: Requirement[]; repos: RepoEntry[]; answers: OnboardResult[] }
+
 // Runs the loop on a fake clock: each sleep moves the clock on, and `during` can change the world at a given second.
-async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?: (push: number) => number | Error; store?: Store; repos?: () => WatchedRepo[]; during?: Record<number, () => void> } = {}) {
+async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?: (push: number) => number | Error | { status: number; reply: unknown }; onboarding?: () => Onboarding | null; received?: (requests: OnboardRequest[]) => void; delivered?: (ids: string[]) => void; store?: Store; repos?: () => WatchedRepo[]; during?: Record<number, () => void> } = {}) {
   const store = options.store ?? diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
   let clock = START
   const pushes: Push[] = []
@@ -41,8 +45,11 @@ async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?
       pushes.push({ at: (clock - START) / 1000, url, token, body: JSON.parse(body) })
       const status = options.status?.(pushes.length) ?? 204
       if (status instanceof Error) throw status
-      return status
+      return typeof status === 'number' ? { status, reply: null } : status
     },
+    onboarding: options.onboarding ?? (() => null),
+    received: options.received ?? (() => {}),
+    delivered: options.delivered ?? (() => {}),
     now: () => new Date(clock),
     sleep: async (ms) => {
       clock += ms
@@ -209,4 +216,148 @@ test('an event whose report is gone points at none', async () => {
   const [push] = (await run({ store })).pushes
   assert.equal(push.body.events[0].artifactId, null)
   assert.deepEqual(push.body.artifacts, [])
+})
+
+const REQUIREMENTS: Requirement[] = [
+  { id: 'greptile', title: 'Greptile', description: 'Greptile reviews every PR.', scope: 'github' },
+  { id: 'qa_section', title: 'QA section', description: 'The PR template has a QA section.', scope: 'repo' },
+]
+const PASSES = REQUIREMENTS.map((requirement) => ({ requirementId: requirement.id, status: 'pass' as const, detail: null, step: null }))
+const REPO_ENTRY: RepoEntry = { repo: 'owner/app', base: 'develop', baseSha: '4f2a91c', checkedAt: '2026-12-03T16:00:00.000Z', checks: PASSES, fixPrompt: null }
+const answer = (index: number): OnboardResult => ({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, outcome: 'added', base: 'develop', baseSha: '4f2a91c', checkedAt: '2026-12-03T16:00:00.000Z', checks: PASSES, fixPrompt: null })
+const REQUEST: OnboardRequest = { id: '6f1d2c8e-0b7a-4c55-9d1e-2a9b3f4c5d6e', repo: 'owner/new', greptileInstalled: true }
+const onboarding = (answers: OnboardResult[] = [], repos: RepoEntry[] = [REPO_ENTRY]) => () => ({ requirements: REQUIREMENTS, repos, answers })
+
+test('with onboarding, a push carries the requirements, the repos and the answers; without it, none of them', async () => {
+  const [push] = (await run({ onboarding: onboarding([answer(1)]) })).pushes
+  assert.deepEqual(push.body.catalog.requirements, REQUIREMENTS)
+  assert.deepEqual(push.body.snapshot.repos, [REPO_ENTRY])
+  assert.deepEqual(push.body.onboardResults, [answer(1)])
+  assert.deepEqual((push.body.catalog as { statuses: unknown }).statuses, CATALOG.statuses)
+  const [plain] = (await run()).pushes
+  assert.equal('requirements' in plain.body.catalog, false)
+  assert.equal('repos' in plain.body.snapshot, false)
+  assert.equal('onboardResults' in plain.body, false)
+})
+
+test('with no answers onboardResults is left out, and with no repos snapshot.repos is empty', async () => {
+  const [push] = (await run({ onboarding: onboarding([], []) })).pushes
+  assert.equal('onboardResults' in push.body, false)
+  assert.deepEqual(push.body.snapshot.repos, [])
+})
+
+test('a 200 with add requests hands them over and saves the cursor like a 204', async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  record(store, 'design claimed')
+  const received: OnboardRequest[][] = []
+  const { pushes } = await run({ store, status: () => ({ status: 200, reply: { onboardRequests: [REQUEST] } }), received: (requests) => void received.push(requests) })
+  assert.deepEqual(received, [[REQUEST]])
+  assert.equal(store.syncCursor(), store.eventLog().length)
+  assert.equal(pushes.length, 1)
+})
+
+for (const reply of [null, {}]) {
+  test(`a 200 whose answer is ${JSON.stringify(reply)} fails the push, tried again a minute later`, async () => {
+    const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+    record(store, 'design claimed')
+    const { pushes, logs } = await run({ store, seconds: 65, status: (push) => (push === 1 ? { status: 200, reply } : 204) })
+    assert.deepEqual(pushes.map((push) => push.at), [0, 60])
+    assert.equal(pushes[1].body.events.length, 1)
+    assert.match(logs.join('\n'), /onboardRequests/)
+  })
+}
+
+test('answers on a push that gets 200 or 204 are delivered; on a 500 they are not, and are sent again', async () => {
+  const delivered: string[][] = []
+  const { pushes } = await run({ seconds: 65, onboarding: onboarding([answer(1)]), status: (push) => (push === 1 ? 500 : 204), delivered: (ids) => void delivered.push(ids) })
+  assert.deepEqual(pushes.map((push) => push.body.onboardResults?.length), [1, 1])
+  assert.deepEqual(delivered, [[answer(1).id]])
+  const ok = []
+  await run({ onboarding: onboarding([answer(2)]), status: () => ({ status: 200, reply: { onboardRequests: [] } }), delivered: (ids) => void ok.push(ids) })
+  assert.deepEqual(ok, [[answer(2).id]])
+})
+
+test('25 answers go 20 on the first push and the other 5 on the next poll', async () => {
+  const waiting = Array.from({ length: 25 }, (_, index) => answer(index + 1))
+  const delivered = new Set<string>()
+  const { pushes } = await run({
+    seconds: 9,
+    onboarding: () => ({ requirements: REQUIREMENTS, repos: [REPO_ENTRY], answers: waiting.filter((item) => !delivered.has(item.id)) }),
+    delivered: (ids) => ids.forEach((id) => delivered.add(id)),
+  })
+  assert.deepEqual(pushes.map((push) => [push.at, push.body.onboardResults?.length]), [[0, 20], [5, 5]])
+})
+
+test('an answer the report server would refuse is delivered once, logged and never sent', async () => {
+  const bad = { ...answer(2), outcome: 'not_added' as const }
+  const delivered: string[][] = []
+  const { pushes, logs } = await run({ onboarding: onboarding([answer(1), bad]), delivered: (ids) => void delivered.push(ids) })
+  assert.deepEqual(pushes[0].body.onboardResults?.map((item) => item.id), [answer(1).id])
+  assert.deepEqual(delivered.flat().sort(), [answer(1).id, bad.id].sort())
+  assert.equal(delivered.flat().filter((id) => id === bad.id).length, 1)
+  assert.match(logs.join('\n'), /Not sending the answer/)
+})
+
+test('an answer listed twice is sent once', async () => {
+  const [push] = (await run({ onboarding: onboarding([answer(1), answer(1)]) })).pushes
+  assert.equal(push.body.onboardResults?.length, 1)
+})
+
+test('a requirement list the report server would refuse fails the push and is logged', async () => {
+  const { pushes, logs } = await run({ onboarding: () => ({ requirements: [], repos: [], answers: [] }) })
+  assert.deepEqual(pushes, [])
+  assert.match(logs.join('\n'), /requirement list/)
+})
+
+test('an onboarding read that throws fails the push', async () => {
+  const { pushes, logs } = await run({ onboarding: () => { throw new Error('checks file is unreadable') } })
+  assert.deepEqual(pushes, [])
+  assert.match(logs.join('\n'), /unreadable/)
+})
+
+test('a delivered that throws after a good push is logged and the cursor is still saved', async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  record(store, 'design claimed')
+  const { logs } = await run({ store, onboarding: onboarding([answer(1)]), delivered: () => { throw new Error('disk full') } })
+  assert.equal(store.syncCursor(), store.eventLog().length)
+  assert.match(logs.join('\n'), /disk full/)
+})
+
+test('the repos take their share of the history budget', async () => {
+  const big: PrReport = { ...REPORT, implementation: { ...REPORT.implementation!, summary: 'x'.repeat(250_000) } }
+  const history = () => {
+    const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+    for (let index = 0; index < 20; index++) record(store, 'review round', big)
+    return store
+  }
+  const hog = { ...REPO_ENTRY, fixPrompt: 'p'.repeat(16384), checks: [{ requirementId: 'qa_section', status: 'fail' as const, detail: 'missing', step: null }, PASSES[0]] }
+  const repos = Array.from({ length: 50 }, (_, index) => ({ ...hog, repo: `owner/app${index}` }))
+  assert.equal((await run({ store: history() })).pushes[0].body.events.length, 16)
+  const heavy = await run({ store: history(), onboarding: onboarding([], repos) })
+  assert.equal(heavy.pushes[0].body.events.length, 13)
+})
+
+test('previewBody is the push body with no events or artifacts, and posts and delivers nothing', async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  record(store, 'pr implemented', REPORT)
+  let calls = 0
+  const effects: SyncEffects = {
+    store,
+    signature: () => '',
+    repos: () => [],
+    post: async () => { calls++; return { status: 204, reply: null } },
+    onboarding: onboarding([answer(1)]),
+    received: () => { calls++ },
+    delivered: () => { calls++ },
+    now: () => new Date(START),
+    sleep: async () => {},
+    log: () => {},
+  }
+  const text = previewBody(effects)
+  const body = JSON.parse(text)
+  assert.deepEqual([body.events, body.artifacts], [[], []])
+  assert.deepEqual(body.catalog.requirements, REQUIREMENTS)
+  assert.equal(body.onboardResults.length, 1)
+  assert.equal(text, JSON.stringify(body, null, 2))
+  assert.equal(calls, 0)
 })

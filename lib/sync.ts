@@ -7,7 +7,9 @@ import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
-import { UTC, UUID } from './syncRules.ts'
+import type { Requirement } from './requirements.ts'
+import { MAX_RESULTS, UTC, UUID, answerProblem, checkRequirements, cleanRepos, readRequests } from './syncRules.ts'
+import type { OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
 // Pushes the factory's state to the report server (POST /v1/factory/sync, contract in docs/reporting.md): on every
@@ -27,7 +29,12 @@ export interface SyncEffects {
   signature(): string
   repos(): WatchedRepo[]
   // Resolves the response status; rejects when no response came back.
-  post(url: string, token: string, body: string): Promise<number>
+  // The reply is the parsed JSON of a 200, or null when it was not JSON or the status was not 200.
+  post(url: string, token: string, body: string): Promise<{ status: number; reply: unknown }>
+  // The requirement list, each watched repo's checks and the answers waiting to go; null sends none of them.
+  onboarding(): { requirements: Requirement[]; repos: RepoEntry[]; answers: OnboardResult[] } | null
+  received(requests: OnboardRequest[]): void
+  delivered(ids: string[]): void
   now(): Date
   sleep(ms: number, signal: AbortSignal): Promise<void>
   log(message: string): void
@@ -108,11 +115,38 @@ function nextPush(effects: SyncEffects) {
   const saved = store.syncCursor()
   const cursor = saved > Buffer.byteLength(text) ? 0 : saved
   const lines = readLog(text, log, cursor)
-  const repos = effects.repos()
+  const watched = effects.repos()
+  const onboarding = effects.onboarding()
+  const part: { requirements?: Requirement[]; repos?: RepoEntry[]; results?: OnboardResult[] } = {}
+  const sentIds: string[] = []
+  const rejectedIds: string[] = []
+  let moreAnswers = false
+  if (onboarding) {
+    checkRequirements(onboarding.requirements)
+    part.requirements = onboarding.requirements
+    part.repos = cleanRepos(onboarding.repos, onboarding.requirements, log)
+    const results: OnboardResult[] = []
+    const seen = new Set<string>()
+    for (const result of onboarding.answers) {
+      if (seen.has(result.id)) continue
+      const why = answerProblem(result, onboarding.requirements)
+      if (why) {
+        log(`Not sending the answer to add request ${result.id} to the report server: ${why}.`)
+        rejectedIds.push(result.id)
+        seen.add(result.id)
+      } else if (results.length === MAX_RESULTS) moreAnswers = true
+      else {
+        results.push(result)
+        sentIds.push(result.id)
+        seen.add(result.id)
+      }
+    }
+    if (results.length > 0) part.results = results
+  }
   const events: object[] = []
   const artifacts: Artifact[] = []
   let end = cursor
-  let bytes = 0
+  let bytes = Buffer.byteLength(JSON.stringify(part))
   const pending = lines.filter((line) => line.end > cursor)
   for (const { end: lineEnd, event } of pending) {
     if (event) {
@@ -127,8 +161,19 @@ function nextPush(effects: SyncEffects) {
     end = lineEnd
   }
   const known = lines.flatMap((line) => (line.event ? [line.event] : []))
-  const body = JSON.stringify({ catalog: CATALOG, snapshot: snapshot(repos, known, effects.now()), events, artifacts })
-  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), more: end < (pending.at(-1)?.end ?? cursor) }
+  const body = {
+    catalog: part.requirements ? { ...CATALOG, requirements: part.requirements } : CATALOG,
+    snapshot: { ...snapshot(watched, known, effects.now()), ...(part.repos && { repos: part.repos }) },
+    events,
+    artifacts,
+    ...(part.results && { onboardResults: part.results }),
+  }
+  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), sentIds, rejectedIds, more: moreAnswers || end < (pending.at(-1)?.end ?? cursor) }
+}
+
+// The body the next push would carry, without its history, for looking at what the factory is about to say about repos.
+export function previewBody(effects: SyncEffects): string {
+  return JSON.stringify({ ...nextPush(effects).body, events: [], artifacts: [] }, null, 2)
 }
 
 export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, stop: Promise<void>): Promise<void> {
@@ -154,13 +199,22 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
       const signature = effects.signature()
       if (now >= retryAt && (more || signature !== sentSignature || now >= heartbeatAt)) {
         const push = nextPush(effects)
-        const status = await effects.post(`${url}/v1/factory/sync`, token, push.body)
-        if (status !== 204) throw new Error(`the report server answered ${status}`)
+        if (push.rejectedIds.length > 0) effects.delivered(push.rejectedIds)
+        const { status, reply } = await effects.post(`${url}/v1/factory/sync`, token, JSON.stringify(push.body))
+        if (status !== 204 && status !== 200) throw new Error(`the report server answered ${status}`)
+        if (status === 200) effects.received(readRequests(reply, effects.log))
         effects.store.saveSyncCursor(push.end)
         for (const id of push.artifactIds) effects.store.forgetArtifact(id)
         sentSignature = signature
         heartbeatAt = now + HEARTBEAT_MS
         more = push.more
+        if (push.sentIds.length > 0) {
+          try {
+            effects.delivered(push.sentIds)
+          } catch (error) {
+            effects.log(`Could not mark answers as delivered: ${(error as Error).message}`)
+          }
+        }
       }
     } catch (error) {
       effects.log(`Could not report to the report server; trying again in a minute: ${(error as Error).message}`)
@@ -197,9 +251,16 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
       }).catch((error: Error) => {
         throw new Error(`no answer (${(error.cause as NodeJS.ErrnoException | undefined)?.code ?? error.name})`)
       })
-      await response.body?.cancel()
-      return response.status
+      if (response.status !== 200) {
+        await response.body?.cancel()
+        return { status: response.status, reply: null }
+      }
+      const reply = await response.json().catch(() => null)
+      return { status: response.status, reply }
     },
+    onboarding: () => null,
+    received: () => {},
+    delivered: () => {},
     now: () => new Date(),
     sleep,
     log,
