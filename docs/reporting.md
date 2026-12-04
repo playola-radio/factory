@@ -263,4 +263,4 @@ Answer `200` with `{ "onboardRequests": [ { "id", "repo", "greptileInstalled" } 
 An answer is resent on every push until a push carrying it gets `200` or `204`, so the server must ignore an answer it
 already stored. The factory keeps answers for 7 days.
 
-`factory sync-preview` prints the body the next push would carry, with the history left out, without sending it.
+`factory sync-preview` prints the body the next push would carry, with `events` and `artifacts` left empty, without sending it.

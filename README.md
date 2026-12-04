@@ -121,8 +121,8 @@ The report server can also ask the factory to add a repo. If it passes every che
 `watch.json` and starts building there without a restart.
 
 Files in `$FACTORY_HOME`: `repo-checks.json` (the latest result per repo), `onboard.json` (answers to add requests,
-kept 7 days) and `repos/<owner>/<name>` (the clones it made). `factory sync-preview` prints what the next push would
-carry for the repos in `watch.json`, checking them live, without sending, writing or cloning anything.
+kept 7 days) and `repos/<owner>/<name>` (the clones it made). `factory sync-preview` prints the body the next push would
+carry, checking the repos in `watch.json` live and leaving out only the events and reports, without sending, writing or cloning anything.
 [docs/reporting.md](docs/reporting.md) has the contract.
 
 ## Disk space
