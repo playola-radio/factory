@@ -91,11 +91,13 @@ export async function readRepo(repo: string, base: string | null, greptileKnown:
   const hasDemo = (await read('factory/DEMO.md')) !== null
 
   const listing = await request(`/repos/${repo}/contents/design?ref=${sha}`, JSON_TYPE, token, deps)
-  const hasCanvas = listing.status !== 404 && (JSON.parse(listing.text) as { name: string }[]).some((entry) => entry.name.endsWith('.pen'))
+  const entries: unknown = listing.status === 404 ? [] : JSON.parse(listing.text)
+  const hasCanvas = Array.isArray(entries) && entries.some((entry: { name: string }) => entry.name.endsWith('.pen'))
 
   let greptile = greptileKnown
   if (!greptile) {
     const search = await request(`/search/issues?q=repo:${repo}+is:pr+commenter:app/greptile-apps`, JSON_TYPE, token, deps)
+    if (search.status !== 200) throw new Error(`GitHub answered ${search.status} for the Greptile search on ${repo}`)
     greptile = (JSON.parse(search.text) as { total_count: number }).total_count > 0
   }
 

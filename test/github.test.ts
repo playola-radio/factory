@@ -122,6 +122,17 @@ test('a missing design folder means no canvas', async () => {
   assert.equal(reading.state === 'read' && reading.facts.hasCanvas, false)
 })
 
+test('a design file rather than a folder means no canvas', async () => {
+  const w = healthy({ [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 200, body: { name: 'design', type: 'file' } } })
+  const reading = await readRepo('o/n', null, false, w.deps)
+  assert.equal(reading.state === 'read' && reading.facts.hasCanvas, false)
+})
+
+test('a Greptile search GitHub refuses throws instead of reading as no Greptile', async () => {
+  const w = healthy({ [GREPTILE]: { status: 422, body: { message: 'Validation Failed' } } })
+  await assert.rejects(readRepo('o/n', null, false, w.deps), /422/)
+})
+
 test('a known Greptile makes no search call', async () => {
   const w = healthy()
   const reading = await readRepo('o/n', null, true, w.deps)
