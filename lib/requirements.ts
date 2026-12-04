@@ -71,17 +71,21 @@ function greptileCheck(facts: RepoFacts, context: Context): Check {
 }
 
 function qaSection(text: string): string | null {
-  const start = text.match(/^##[ \t]+QA\b/m)
-  if (!start) return null
-  const afterHeading = text.slice(start.index + start[0].length)
-  const kept: string[] = []
   let fenced = false
-  for (const line of afterHeading.split('\n')) {
-    if (/^ *(```|~~~)/.test(line)) fenced = !fenced
-    else if (!fenced && /^#{1,2}[ \t]/.test(line)) break
-    kept.push(line)
+  let kept: string[] | null = null
+  for (const line of text.split('\n')) {
+    if (/^ *(```|~~~)/.test(line)) {
+      fenced = !fenced
+      if (kept) kept.push(line)
+    } else if (!fenced && kept === null && /^##[ \t]+QA\b/.test(line)) {
+      kept = []
+    } else if (!fenced && kept !== null && /^#{1,2}[ \t]/.test(line)) {
+      break
+    } else if (kept) {
+      kept.push(line)
+    }
   }
-  return kept.join('\n')
+  return kept ? kept.join('\n') : null
 }
 
 function qaCheck(facts: RepoFacts): Check {

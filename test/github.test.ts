@@ -128,6 +128,12 @@ test('a design file rather than a folder means no canvas', async () => {
   assert.equal(reading.state === 'read' && reading.facts.hasCanvas, false)
 })
 
+test('a directory named with .pen inside design means no canvas', async () => {
+  const w = healthy({ [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 200, body: [{ name: 'app.pen', type: 'dir' }] } })
+  const reading = await readRepo('o/n', null, false, w.deps)
+  assert.equal(reading.state === 'read' && reading.facts.hasCanvas, false)
+})
+
 test('a Greptile search GitHub refuses throws instead of reading as no Greptile', async () => {
   const w = healthy({ [GREPTILE]: { status: 422, body: { message: 'Validation Failed' } } })
   await assert.rejects(readRepo('o/n', null, false, w.deps), /422/)
@@ -221,7 +227,7 @@ test('a renamed repo is read under the name GitHub gives it', async () => {
     '/repos/o/n/commits/develop': { status: 200, body: { sha: SHA } },
     [`/repos/o/n/contents/CLAUDE.md?ref=${SHA}`]: { status: 200, body: '# Claude' },
     [`/repos/o/n/contents/factory/DEMO.md?ref=${SHA}`]: { status: 200, body: 'demo' },
-    [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 200, body: [{ name: 'app.pen' }] },
+    [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 200, body: [{ name: 'app.pen', type: 'file' }] },
     [GREPTILE]: { status: 200, body: { total_count: 1 } },
   })
   const reading = await readRepo('old/name', null, false, w.deps)

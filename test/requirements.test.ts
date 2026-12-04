@@ -145,3 +145,10 @@ test('a heading after the fence closes still ends the QA section', () => {
   const text = '## QA\n\n```\nmake test\n```\n\n## Other\n\nlint and proof\n'
   assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text }] }).status, 'fail')
 })
+
+test('a ## QA heading inside a fenced block is ignored, while a real ## QA section after it still counts', () => {
+  const exampleOnly = '# Repo\n\n```markdown\n## QA\n\ntests, lint, proof\n```\n'
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text: exampleOnly }] }).detail, 'CLAUDE.md on main has no “## QA” section.')
+  const exampleThenReal = `${exampleOnly}\n## QA\n\nRun tests, lint, and record proof.\n`
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text: exampleThenReal }] }).status, 'pass')
+})

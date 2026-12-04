@@ -94,7 +94,7 @@ export async function readRepo(repo: string, base: string | null, greptileKnown:
 
   const listing = await request(`/repos/${fullName}/contents/design?ref=${sha}`, JSON_TYPE, [404], token, deps)
   const entries: unknown = listing.status === 404 ? [] : JSON.parse(listing.text)
-  const hasCanvas = Array.isArray(entries) && entries.some((entry: { name: string }) => entry.name.endsWith('.pen'))
+  const hasCanvas = Array.isArray(entries) && entries.some((entry: { name: string; type: string }) => entry.type === 'file' && entry.name.endsWith('.pen'))
 
   let greptile = greptileKnown
   if (!greptile) {

@@ -49,7 +49,7 @@ function world() {
       if (route.startsWith(`/repos/${repo}/commits/`)) return state.empty.has(repo.toLowerCase()) ? answer(409, '{}') : answer(200, { sha: SHA })
       if (route.includes('/contents/CLAUDE.md')) return answer(200, QA)
       if (route.includes('/contents/factory/DEMO.md')) return answer(200, 'demo')
-      if (route.includes('/contents/design?')) return state.noDesign ? answer(404, '{}') : answer(200, [{ name: 'a.pen' }])
+      if (route.includes('/contents/design?')) return state.noDesign ? answer(404, '{}') : answer(200, [{ name: 'a.pen', type: 'file' }])
       return answer(404, '{}')
     }) as typeof fetch,
   }
