@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { evaluate, requirements, type RepoFacts } from '../lib/requirements.ts'
+import { checkRequirements } from '../lib/syncRules.ts'
 
 const QA = '# Repo\n\n## QA\n\nRun the tests with make test and lint with make lint. Record proof as a screenshot.\n'
 const BOT = 'marge-watson'
@@ -35,13 +36,7 @@ test('a very long bot login still gives a description within the limit', () => {
 })
 
 test('the real list meets the catalog rules', () => {
-  const list = requirements(BOT)
-  assert.equal(new Set(list.map((r) => r.id)).size, list.length)
-  for (const r of list) {
-    assert.match(r.id, /^[a-z][a-z0-9_]{0,39}$/)
-    assert.ok(r.title.length <= 40)
-    assert.ok(r.description.length <= 300)
-  }
+  checkRequirements(requirements(BOT))
 })
 
 test('a repo that meets everything gets six passes and no fix prompt', () => {

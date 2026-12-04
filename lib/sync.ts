@@ -7,6 +7,7 @@ import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
+import { UTC, UUID } from './syncRules.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
 // Pushes the factory's state to the report server (POST /v1/factory/sync, contract in docs/reporting.md): on every
@@ -19,8 +20,6 @@ const MAX_EVENTS = 500
 const MAX_ARTIFACTS = 50
 const MAX_HISTORY_BYTES = 4 * 1024 * 1024
 const DEFAULT_URL = 'https://api.marge.playola.fm'
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 
 export interface SyncEffects {
   store: Store
