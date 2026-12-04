@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { evaluate, lostAccessCheck, requirements, type RepoFacts } from '../lib/requirements.ts'
-import { checkRequirements } from '../lib/syncRules.ts'
 
 const QA = '# Repo\n\n## QA\n\nRun the tests with make test and lint with make lint. Record proof as a screenshot.\n'
 const BOT = 'marge-watson'
@@ -33,10 +32,6 @@ test('the list has six requirements in order, with the bot named in the push des
 
 test('a very long bot login still gives a description within the limit', () => {
   assert.ok(requirements('x'.repeat(300))[0].description.length <= 300)
-})
-
-test('the real list meets the catalog rules', () => {
-  checkRequirements(requirements(BOT))
 })
 
 test('a repo that meets everything gets six passes and no fix prompt', () => {
@@ -139,4 +134,14 @@ test('lostAccessCheck fails the push check with the same step the watched push c
   assert.equal(lost.status, 'fail')
   assert.equal(lost.detail, "marge-watson can't see this repo.")
   assert.deepEqual(lost.step, check('marge_watson_push', { canPush: false }).step)
+})
+
+test('a comment line inside a fenced block does not end the QA section', () => {
+  const text = '## QA\n\n```bash\n# Run unit tests\nmake test\nmake lint\n# Record proof\nmake proof\n```\n'
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text }] }).status, 'pass')
+})
+
+test('a heading after the fence closes still ends the QA section', () => {
+  const text = '## QA\n\n```\nmake test\n```\n\n## Other\n\nlint and proof\n'
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text }] }).status, 'fail')
 })

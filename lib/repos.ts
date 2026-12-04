@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { headCommit, readRepo, type GithubDeps, type Reading } from './github.ts'
 import { evaluate, lostAccessCheck, requirements, type Check, type Requirement } from './requirements.ts'
@@ -7,7 +8,7 @@ import type { RepoEntry } from './syncRules.ts'
 export const RECHECK_MS = 15 * 60 * 1000
 const POLL_MS = 60_000
 
-export interface StoredResult { base: string; sha: string; checkedAt: string; checks: Check[]; fixPrompt: string | null; greptile: boolean }
+export interface StoredResult { base: string; sha: string; checkedAt: string; checks: Check[]; fixPrompt: string | null }
 export interface ResultStore {
   get(repo: string): StoredResult | null
   put(repo: string, result: StoredResult | null): void
@@ -38,6 +39,7 @@ export function fileResultStore(file: string): ResultStore {
     const saved = all[key] ?? { result: null, greptile: false }
     edit(saved)
     all[key] = saved
+    fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(all))
     fs.renameSync(`${file}.tmp`, file)
   }
@@ -49,15 +51,9 @@ export function fileResultStore(file: string): ResultStore {
   }
 }
 
-export function repoEntries(watched: Watched[], store: ResultStore, list: Requirement[], log: (message: string) => void): RepoEntry[] {
-  const seen = new Set<string>()
+export function repoEntries(watched: Watched[], store: ResultStore, list: Requirement[]): RepoEntry[] {
   const entries: RepoEntry[] = []
   for (const { repo, base } of watched) {
-    if (seen.has(repo.toLowerCase())) {
-      log(`repo checks: ${repo} is watched twice; sending only the first.`)
-      continue
-    }
-    seen.add(repo.toLowerCase())
     const result = store.get(repo)
     if (!result || result.base !== base) {
       entries.push({ repo, base, baseSha: null, checkedAt: null, checks: [], fixPrompt: null })
@@ -81,10 +77,10 @@ function apply(repo: string, base: string, reading: Reading, effects: CheckEffec
   const { store, bot } = effects
   const checkedAt = effects.now().toISOString()
   if (reading.state === 'missing') {
-    store.put(repo, { base, sha: '', checkedAt, checks: [lostAccessCheck(repo, bot)], fixPrompt: null, greptile: false })
+    store.put(repo, { base, sha: '', checkedAt, checks: [lostAccessCheck(repo, bot)], fixPrompt: null })
   } else if (reading.state === 'read') {
     const { checks, fixPrompt } = evaluate(reading.facts, bot, 'watched')
-    store.put(repo, { base, sha: reading.facts.sha, checkedAt, checks, fixPrompt, greptile: reading.facts.greptile })
+    store.put(repo, { base, sha: reading.facts.sha, checkedAt, checks, fixPrompt })
     if (reading.facts.greptile) store.attest(repo)
   } else {
     store.put(repo, null)

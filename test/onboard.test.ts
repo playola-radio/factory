@@ -144,7 +144,6 @@ test('all passing clones, renames, watches, stores and then answers added', asyn
   assert.deepEqual(config.repos[1], { path: dest(w), base: 'main' })
   assert.deepEqual(w.running[1], { path: dest(w), base: 'main' })
   const stored = w.effects.store.get('O/N')
-  assert.equal(stored?.greptile, true)
   assert.equal(stored?.fixPrompt, null)
   assert.equal(stored?.checkedAt, T0.toISOString())
   assert.equal(w.effects.store.greptile('o/n'), true)
@@ -220,4 +219,23 @@ test('delivered removes an answer, survives a restart, and entries older than 7 
   await onboarder.idle()
   const saved = JSON.parse(fs.readFileSync(path.join(w.home, 'onboard.json'), 'utf8'))
   assert.deepEqual(Object.keys(saved), [ID2])
+})
+
+test('a ticked request that ends not_added does not attest Greptile', async () => {
+  const w = world()
+  w.state.noDesign = true
+  const onboarder = createOnboarder(w.effects)
+  onboarder.receive([req(ID1, 'o/n', true)])
+  await onboarder.idle()
+  assert.equal(onboarder.answers()[0].outcome, 'not_added')
+  assert.equal(w.effects.store.greptile('o/n'), false)
+})
+
+test('a repo name with a dot part is answered cannot_open without calling GitHub', async () => {
+  const w = world()
+  const onboarder = createOnboarder(w.effects)
+  onboarder.receive([req(ID1, '../etc'), req(ID2, 'o/..')])
+  await onboarder.idle()
+  assert.deepEqual(onboarder.answers().map((answer) => answer.outcome), ['cannot_open', 'cannot_open'])
+  assert.deepEqual(w.calls, [])
 })

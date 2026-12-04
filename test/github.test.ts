@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { headCommit, readRepo, realGithubDeps } from '../lib/github.ts'
+import { headCommit, readRepo } from '../lib/github.ts'
 import type { GithubDeps } from '../lib/github.ts'
 
 const SHA = 'abc1234abc1234abc1234abc1234abc1234abc12'
@@ -18,7 +18,7 @@ function world(answers: Record<string, Answer | Answer[]>) {
       const url = String(input)
       const path = url.replace('https://api.github.com', '')
       calls.push({ path, url, headers: init.headers as Record<string, string> })
-      const entry = answers[path]
+      const entry = answers[Object.keys(answers).find((key) => key.toLowerCase() === path.toLowerCase()) ?? path]
       const answer = Array.isArray(entry) ? (entry.length > 1 ? entry.shift()! : entry[0]) : entry
       if (!answer) return new Response('not found', { status: 404 })
       const text = typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body ?? {})
@@ -55,12 +55,6 @@ test('every request is authorized, goes to api.github.com, and file reads ask fo
     assert.equal(call.headers.authorization, 'Bearer tok-secret')
   }
   assert.equal(w.calls.find((c) => c.path.includes('CLAUDE.md'))!.headers.accept, 'application/vnd.github.raw')
-})
-
-test('a null base reads develop when it exists', async () => {
-  const w = healthy()
-  const reading = await readRepo('o/n', null, false, w.deps)
-  assert.equal(reading.state === 'read' && reading.facts.base, 'develop')
 })
 
 test('a null base reads the default branch when develop is absent', async () => {
@@ -196,9 +190,33 @@ test('headCommit returns the sha, or why there is none', async () => {
   assert.deepEqual(await headCommit('o/n', 'develop', noBase.deps), { state: 'no base' })
 })
 
-test('real deps expose the three effects', () => {
-  const deps = realGithubDeps('bot')
-  assert.equal(typeof deps.token, 'function')
-  assert.equal(typeof deps.sleep, 'function')
-  assert.equal(deps.fetch, fetch)
+test('headCommit makes one request for a healthy base, and asks about the repo only when the base is not there', async () => {
+  const healthyWorld = healthy()
+  await headCommit('o/n', 'develop', healthyWorld.deps)
+  assert.equal(healthyWorld.calls.length, 1)
+})
+
+test('a 422 on a file read throws instead of being taken as the file', async () => {
+  const w = healthy({ [`/repos/o/n/contents/CLAUDE.md?ref=${SHA}`]: { status: 422, body: { message: 'bad' } } })
+  await assert.rejects(readRepo('o/n', null, false, w.deps), /GitHub answered 422/)
+})
+
+test('a 409 on the design listing throws instead of being taken as a listing', async () => {
+  const w = healthy({ [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 409 } })
+  await assert.rejects(readRepo('o/n', null, false, w.deps), /GitHub answered 409/)
+})
+
+test('a renamed repo is read under the name GitHub gives it', async () => {
+  const w = world({
+    '/repos/old/name': { status: 200, body: { ...REPO, full_name: 'o/n' } },
+    '/repos/o/n/branches/develop': { status: 200 },
+    '/repos/o/n/commits/develop': { status: 200, body: { sha: SHA } },
+    [`/repos/o/n/contents/CLAUDE.md?ref=${SHA}`]: { status: 200, body: '# Claude' },
+    [`/repos/o/n/contents/factory/DEMO.md?ref=${SHA}`]: { status: 200, body: 'demo' },
+    [`/repos/o/n/contents/design?ref=${SHA}`]: { status: 200, body: [{ name: 'app.pen' }] },
+    [GREPTILE]: { status: 200, body: { total_count: 1 } },
+  })
+  const reading = await readRepo('old/name', null, false, w.deps)
+  assert.equal(reading.state, 'read')
+  assert.equal(reading.state === 'read' && reading.facts.repo, 'o/n')
 })

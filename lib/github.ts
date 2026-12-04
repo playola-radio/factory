@@ -62,26 +62,30 @@ async function commitSha(repo: string, base: string, token: string, deps: Github
 
 export async function headCommit(repo: string, base: string, deps: GithubDeps): Promise<string | Reading> {
   const token = await deps.token()
-  if (!(await repoInfo(repo, token, deps))) return { state: 'missing' }
-  return commitSha(repo, base, token, deps)
+  const head = await commitSha(repo, base, token, deps)
+  if (typeof head !== 'string' && head.state === 'no base' && !(await repoInfo(repo, token, deps))) return { state: 'missing' }
+  return head
 }
 
 export async function readRepo(repo: string, base: string | null, greptileKnown: boolean, deps: GithubDeps): Promise<Reading> {
   const token = await deps.token()
   const info = await repoInfo(repo, token, deps)
   if (!info) return { state: 'missing' }
+  const name = info.full_name
 
   let branch = base
   if (branch === null) {
-    const develop = await request(`/repos/${repo}/branches/develop`, JSON_TYPE, token, deps)
+    const develop = await request(`/repos/${name}/branches/develop`, JSON_TYPE, token, deps)
     branch = develop.status === 404 ? info.default_branch : 'develop'
   }
-  const sha = await commitSha(repo, branch, token, deps)
+  const sha = await commitSha(name, branch, token, deps)
   if (typeof sha !== 'string') return sha
 
   const read = async (file: string) => {
-    const answer = await request(`/repos/${repo}/contents/${file}?ref=${sha}`, RAW, token, deps)
-    return answer.status === 404 ? null : answer.text
+    const answer = await request(`/repos/${name}/contents/${file}?ref=${sha}`, RAW, token, deps)
+    if (answer.status === 404) return null
+    if (answer.status !== 200) throw new Error(`GitHub answered ${answer.status} for ${file}`)
+    return answer.text
   }
   const agentFiles: RepoFacts['agentFiles'] = []
   for (const name of ['CLAUDE.md', 'AGENTS.md'] as const) {
@@ -90,14 +94,15 @@ export async function readRepo(repo: string, base: string | null, greptileKnown:
   }
   const hasDemo = (await read('factory/DEMO.md')) !== null
 
-  const listing = await request(`/repos/${repo}/contents/design?ref=${sha}`, JSON_TYPE, token, deps)
+  const listing = await request(`/repos/${name}/contents/design?ref=${sha}`, JSON_TYPE, token, deps)
+  if (listing.status !== 200 && listing.status !== 404) throw new Error(`GitHub answered ${listing.status} for design`)
   const entries: unknown = listing.status === 404 ? [] : JSON.parse(listing.text)
   const hasCanvas = Array.isArray(entries) && entries.some((entry: { name: string }) => entry.name.endsWith('.pen'))
 
   let greptile = greptileKnown
   if (!greptile) {
-    const search = await request(`/search/issues?q=repo:${repo}+is:pr+commenter:app/greptile-apps`, JSON_TYPE, token, deps)
-    if (search.status !== 200) throw new Error(`GitHub answered ${search.status} for the Greptile search on ${repo}`)
+    const search = await request(`/search/issues?q=repo:${name}+is:pr+commenter:app/greptile-apps`, JSON_TYPE, token, deps)
+    if (search.status !== 200) throw new Error(`GitHub answered ${search.status} for the Greptile search on ${name}`)
     greptile = (JSON.parse(search.text) as { total_count: number }).total_count > 0
   }
 
@@ -105,6 +110,12 @@ export async function readRepo(repo: string, base: string | null, greptileKnown:
 }
 
 const execFileAsync = promisify(execFile)
+
+export function failureDetail(error: unknown): string {
+  const { stderr, message } = error as { stderr?: unknown; message?: string }
+  const lines = typeof stderr === 'string' ? stderr.split('\n').map((line) => line.trim()).filter(Boolean) : []
+  return lines.at(-1) ?? (message ?? '').split('\n')[0]
+}
 
 export function realGithubDeps(bot: string): GithubDeps {
   return {
@@ -116,7 +127,7 @@ export function realGithubDeps(bot: string): GithubDeps {
         if (!token) throw new Error('empty output')
         return token
       } catch (error) {
-        throw new Error(`Could not get a GitHub token for ${bot} from gh: ${(error as Error).message.split('\n')[0]}`)
+        throw new Error(`Could not get a GitHub token for ${bot} from gh: ${failureDetail(error)}`)
       }
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

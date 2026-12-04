@@ -19,7 +19,7 @@ function tempFile(): string {
 
 function stored(overrides: Partial<StoredResult> = {}): StoredResult {
   const checks: Check[] = requirements(BOT).map((r) => ({ requirementId: r.id, status: 'pass', detail: null, step: null }))
-  return { base: 'main', sha: SHA, checkedAt: T0.toISOString(), checks, fixPrompt: null, greptile: true, ...overrides }
+  return { base: 'main', sha: SHA, checkedAt: T0.toISOString(), checks, fixPrompt: null, ...overrides }
 }
 
 interface World {
@@ -97,14 +97,14 @@ test('a missing file reads as empty and writes leave no temp file', () => {
 })
 
 test('repoEntries gives a never-checked repo empty results', () => {
-  const entries = repoEntries([{ repo: 'o/n', base: 'main' }], fileResultStore(tempFile()), requirements(BOT), () => {})
+  const entries = repoEntries([{ repo: 'o/n', base: 'main' }], fileResultStore(tempFile()), requirements(BOT))
   assert.deepEqual(entries, [{ repo: 'o/n', base: 'main', baseSha: null, checkedAt: null, checks: [], fixPrompt: null }])
 })
 
 test('repoEntries treats a result for another base as never checked', () => {
   const store = fileResultStore(tempFile())
   store.put('o/n', stored({ base: 'develop' }))
-  const [entry] = repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT), () => {})
+  const [entry] = repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT))
   assert.equal(entry.baseSha, null)
   assert.equal(entry.checkedAt, null)
   assert.deepEqual(entry.checks, [])
@@ -115,7 +115,7 @@ test('repoEntries sends a 7-character base commit, the check time, and checks in
   const result = stored({ fixPrompt: 'fix it' })
   result.checks = [{ requirementId: 'old_one', status: 'pass', detail: null, step: null }, ...[...result.checks].reverse()]
   store.put('o/n', result)
-  const [entry] = repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT), () => {})
+  const [entry] = repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT))
   assert.equal(entry.baseSha, 'aaaaaaa')
   assert.match(entry.checkedAt!, UTC)
   assert.deepEqual(entry.checks.map((c) => c.requirementId), requirements(BOT).map((r) => r.id))
@@ -125,14 +125,7 @@ test('repoEntries sends a 7-character base commit, the check time, and checks in
 test('repoEntries sends baseSha null for a result stored with an empty sha', () => {
   const store = fileResultStore(tempFile())
   store.put('o/n', stored({ sha: '' }))
-  assert.equal(repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT), () => {})[0].baseSha, null)
-})
-
-test('repoEntries leaves out and logs a second entry for the same repo', () => {
-  const logs: string[] = []
-  const entries = repoEntries([{ repo: 'o/n', base: 'main' }, { repo: 'O/N', base: 'develop' }], fileResultStore(tempFile()), requirements(BOT), (m) => logs.push(m))
-  assert.equal(entries.length, 1)
-  assert.equal(logs.length, 1)
+  assert.equal(repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT))[0].baseSha, null)
 })
 
 test('the first pass runs a full check and stores it with the current time', async () => {
@@ -215,7 +208,6 @@ test('without a Greptile comment nothing is attested and the search repeats', as
   w.state.greptile = false
   await checkOnce(w.effects)
   assert.equal(w.effects.store.greptile('o/n'), false)
-  assert.equal(w.effects.store.get('o/n')!.greptile, false)
   assert.equal(w.effects.store.get('o/n')!.checks.find((c) => c.requirementId === 'greptile')!.status, 'fail')
 })
 
@@ -245,7 +237,7 @@ test('a repo the bot cannot see becomes one failing push check with its step', a
   assert.equal(result.checks[0].requirementId, 'marge_watson_push')
   assert.equal(result.checks[0].status, 'fail')
   assert.ok(result.checks[0].step)
-  const [entry] = repoEntries(w.repos, w.effects.store, requirements(BOT), () => {})
+  const [entry] = repoEntries(w.repos, w.effects.store, requirements(BOT))
   assert.equal(entry.baseSha, null)
   assert.equal(entry.checks.length, 1)
 })
@@ -290,4 +282,10 @@ test('checkLoop checks now, sleeps, and stops when told to', async () => {
   await checkLoop(w.effects, stop)
   assert.deepEqual(sleeps, [60_000])
   assert.ok(w.effects.store.get('o/n'))
+})
+
+test('the store creates the folder it writes into', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'repos-test-')), 'new', 'repo-checks.json')
+  fileResultStore(file).attest('o/n')
+  assert.equal(fileResultStore(file).greptile('o/n'), true)
 })

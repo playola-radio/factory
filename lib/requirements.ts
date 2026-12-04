@@ -1,6 +1,6 @@
 import { renderPrompt } from './prompts.ts'
 
-export type Scope = 'repo' | 'github'
+type Scope = 'repo' | 'github'
 export interface Requirement { id: string; title: string; description: string; scope: Scope }
 export interface Step { title: string; text: string; linkLabel: string; url: string }
 export interface Check { requirementId: string; status: 'pass' | 'fail'; detail: string | null; step: Step | null }
@@ -14,12 +14,11 @@ export interface RepoFacts {
   hasCanvas: boolean
   greptile: boolean
 }
-export type Context = 'watched' | 'add'
+type Context = 'watched' | 'add'
 
 const DETAIL_LIMIT = 300
 const STEP_TEXT_LIMIT = 400
 const PROMPT_LIMIT = 16384
-const REPO_REQUIREMENTS = ['agent_instructions', 'qa_section', 'demo_environment', 'design_canvas']
 
 const cut = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1)}…`)
 
@@ -78,8 +77,14 @@ function qaSection(text: string): string | null {
   const start = text.match(/^##[ \t]+QA\b/m)
   if (!start) return null
   const afterHeading = text.slice(start.index + start[0].length)
-  const next = afterHeading.search(/^#{1,2}[ \t]/m)
-  return next === -1 ? afterHeading : afterHeading.slice(0, next)
+  const kept: string[] = []
+  let fenced = false
+  for (const line of afterHeading.split('\n')) {
+    if (/^ *(```|~~~)/.test(line)) fenced = !fenced
+    else if (!fenced && /^#{1,2}[ \t]/.test(line)) break
+    kept.push(line)
+  }
+  return kept.join('\n')
 }
 
 function qaCheck(facts: RepoFacts): Check {
@@ -100,13 +105,13 @@ function qaCheck(facts: RepoFacts): Check {
   return fail('qa_section', `The “## QA” section in ${first.name} on ${base} doesn't say ${list}.`)
 }
 
-function fixPrompt(facts: RepoFacts, failed: string[]): string | null {
-  const needed = REPO_REQUIREMENTS.filter((id) => failed.includes(id))
+function fixPrompt(facts: RepoFacts, failed: string[], bot: string): string | null {
+  const needed = requirements(bot).filter((requirement) => requirement.scope === 'repo' && failed.includes(requirement.id)).map((requirement) => requirement.id)
   if (needed.length === 0) return null
   const base = facts.base
   const file = facts.agentFiles.length === 1 && facts.agentFiles[0].name === 'AGENTS.md' ? 'AGENTS.md' : 'CLAUDE.md'
   const items = needed
-    .map((id, index) => `${index + 1}. ${renderPrompt(`parts/onboard-${id}`, { base, file }).replace(/\n/g, '\n   ')}`)
+    .map((id, index) => `${index + 1}. ${renderPrompt(`parts/onboard-${id}`, { file }).replace(/\n/g, '\n   ')}`)
     .join('\n')
   return cut(renderPrompt('onboard-fix', { repo: facts.repo, base, items }), PROMPT_LIMIT)
 }
@@ -122,5 +127,5 @@ export function evaluate(facts: RepoFacts, bot: string, context: Context): { che
     facts.hasCanvas ? pass('design_canvas') : fail('design_canvas', `No design/*.pen canvas on ${base}.`),
   ]
   const failed = checks.filter((check) => check.status === 'fail').map((check) => check.requirementId)
-  return { checks, fixPrompt: fixPrompt(facts, failed) }
+  return { checks, fixPrompt: fixPrompt(facts, failed, bot) }
 }

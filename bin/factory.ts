@@ -11,12 +11,12 @@ import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/b
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
-import { previewBody, realSyncEffects, repoIdOfClone, syncLoop, watchedRepos } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
 import { realGithubDeps } from '../lib/github.ts'
 import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
-import { createOnboarder, realClone } from '../lib/onboard.ts'
+import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
 import type { Onboarder } from '../lib/onboard.ts'
 import { requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
@@ -117,23 +117,9 @@ async function syncPreview(configPath: string): Promise<string> {
     attest: () => {},
   }
   const log = (message: string) => console.error(message)
-  await checkOnce({ watched: () => watchedRepos(config.repos, repoIdOfClone, log), github, store: results, bot, now: () => new Date(), sleep: async () => {}, log })
-  const answers = createOnboarder({
-    github,
-    store: results,
-    bot,
-    home: HOME,
-    configPath,
-    running: config.repos,
-    repoIdOf: repoIdOfClone,
-    isGitClone: realIsGitClone,
-    homeDir: os.homedir(),
-    clone: () => Promise.reject(new Error('sync-preview never clones')),
-    now: () => new Date(),
-    log,
-  })
-  const effects = realSyncEffects(HOME, diskStore(HOME), config.repos, new Map(), async () => {}, log, { list: requirements(bot), results, onboarder: answers, repoIdOf: repoIdOfClone })
-  effects.post = () => Promise.reject(new Error('sync-preview never posts'))
+  await checkOnce({ watched: () => watchedRepos(config.repos, log), github, store: results, bot, now: () => new Date(), sleep: async () => {}, log })
+  const onboarder: Onboarder = { receive: () => {}, answers: () => pendingAnswers(HOME), delivered: () => {}, idle: async () => {} }
+  const effects = realSyncEffects(HOME, diskStore(HOME), config.repos, new Map(), async () => {}, log, { list: requirements(bot), results, onboarder })
   return previewBody(effects)
 }
 
@@ -223,7 +209,7 @@ async function main() {
     })
     const effects = realWatchEffects(import.meta.filename)
     const paused: Paused = new Map()
-    const reporting = Boolean(process.env.FACTORY_REPORT_TOKEN?.trim())
+    const reporting = typeof reportTarget(process.env) !== 'string'
     let source: OnboardingSource | undefined
     let checker: Promise<void> = Promise.resolve()
     let onboarder: Onboarder | undefined
@@ -245,8 +231,8 @@ async function main() {
         now: () => new Date(),
         log: effects.log,
       })
-      source = { list: requirements(bot), results, onboarder, repoIdOf: repoIdOfClone }
-      checker = checkLoop({ watched: () => watchedRepos(config.repos, repoIdOfClone, effects.log), github, store: results, bot, now: () => new Date(), sleep: effects.sleep, log: effects.log }, stop).catch((error) => effects.log(`Stopped checking repos: ${error.message}`))
+      source = { list: requirements(bot), results, onboarder }
+      checker = checkLoop({ watched: () => watchedRepos(config.repos, effects.log), github, store: results, bot, now: () => new Date(), sleep: effects.sleep, log: effects.log }, stop).catch((error) => effects.log(`Stopped checking repos: ${error.message}`))
     }
     const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log, source)
     await Promise.all([

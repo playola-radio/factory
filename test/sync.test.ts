@@ -9,12 +9,10 @@ import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
 import type { Claim, FactoryEvent, PrReport, Store } from '../lib/store.ts'
-import { previewBody, realSyncEffects, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, reportTarget, syncLoop } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
-import type { Onboarder } from '../lib/onboard.ts'
-import type { ResultStore } from '../lib/repos.ts'
 import type { RepoConfig } from '../lib/watch.ts'
 import type { OnboardRequest, OnboardResult, RepoEntry } from '../lib/syncRules.ts'
 
@@ -372,8 +370,7 @@ test('real effects notice new check results and answers, and see a repo added to
   execFileSync('git', ['-C', clone, 'init', '-q'])
   execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://github.com/owner/app.git'])
   const running: RepoConfig[] = []
-  const onboarder: Onboarder = { receive: () => {}, answers: () => [], delivered: () => {}, idle: async () => {} }
-  const effects = realSyncEffects(home, diskStore(home), running, new Map(), async () => {}, () => {}, { list: [], results: {} as ResultStore, onboarder, repoIdOf: () => 'owner/app' })
+  const effects = realSyncEffects(home, diskStore(home), running, new Map(), async () => {}, () => {})
   const before = effects.signature()
   fs.writeFileSync(path.join(home, 'repo-checks.json'), '{}')
   const afterChecks = effects.signature()
@@ -384,4 +381,10 @@ test('real effects notice new check results and answers, and see a repo added to
   assert.equal(effects.repos().length, 0)
   running.push({ path: clone, base: 'develop' })
   assert.equal(effects.repos().length, 1)
+})
+
+test('reporting is off for an empty address or a blank token, and on otherwise', () => {
+  assert.equal(typeof reportTarget({ ...ENV, FACTORY_REPORT_URL: '' }), 'string')
+  assert.equal(typeof reportTarget({ FACTORY_REPORT_TOKEN: '  ' }), 'string')
+  assert.deepEqual(reportTarget({ ...ENV, FACTORY_REPORT_URL: 'http://localhost:9090//' }), { url: 'http://localhost:9090', token: 'secret-token' })
 })

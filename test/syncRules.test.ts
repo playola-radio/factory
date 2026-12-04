@@ -275,3 +275,9 @@ test('readRequests returns the valid requests in order and logs the rest', () =>
   ])
   assert.equal(logs.length, 4)
 })
+
+test('answerProblem rejects added and not_added with no base commit or no check time', () => {
+  assert.match(answerProblem(result({ baseSha: null }), LIST)!, /base commit/)
+  assert.match(answerProblem(notAdded({ baseSha: null }), LIST)!, /base commit/)
+  assert.match(answerProblem(result({ checkedAt: null }), LIST)!, /check time/)
+})

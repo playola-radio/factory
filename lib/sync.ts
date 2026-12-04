@@ -11,7 +11,7 @@ import type { Onboarder } from './onboard.ts'
 import { repoEntries } from './repos.ts'
 import type { ResultStore, Watched } from './repos.ts'
 import type { Requirement } from './requirements.ts'
-import { MAX_RESULTS, UTC, UUID, answerProblem, checkRequirements, cleanRepos, readRequests } from './syncRules.ts'
+import { MAX_RESULTS, UUID, answerProblem, checkRequirements, cleanRepos, isText, isUtcTime, readRequests } from './syncRules.ts'
 import type { OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
@@ -56,10 +56,9 @@ interface Line {
 }
 
 function problemWith(event: LoggedEvent): string | null {
-  const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max
   if (!UUID.test(event.id) || !UUID.test(event.runId)) return 'its id or run id is not a lower-case uuid'
-  if (!UTC.test(event.at) || Number.isNaN(Date.parse(event.at)) || new Date(event.at).toISOString().slice(0, 19) !== event.at.slice(0, 19)) return `its time "${event.at}" is not a UTC time`
-  if (!text(event.repo, 200) || !text(event.design, 200) || !text(event.type, 60)) return 'its repo, design or type is missing or too long'
+  if (!isUtcTime(event.at)) return `its time "${event.at}" is not a UTC time`
+  if (!isText(event.repo, 200) || !isText(event.design, 200) || !isText(event.type, 60)) return 'its repo, design or type is missing or too long'
   if (event.pr !== undefined && (!Number.isInteger(event.pr) || event.pr < 1)) return `its PR "${event.pr}" is not a positive whole number`
   if (event.artifactId !== undefined && !UUID.test(event.artifactId)) return 'its report id is not a lower-case uuid'
   return null
@@ -179,11 +178,19 @@ export function previewBody(effects: SyncEffects): string {
   return JSON.stringify({ ...nextPush(effects).body, events: [], artifacts: [] }, null, 2)
 }
 
-export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, stop: Promise<void>): Promise<void> {
+// Where to report, or why reporting is off.
+export function reportTarget(env: NodeJS.ProcessEnv): { url: string; token: string } | string {
   const url = (env.FACTORY_REPORT_URL ?? env.MARGE_API_URL ?? DEFAULT_URL).replace(/\/+$/, '')
   const token = env.FACTORY_REPORT_TOKEN?.trim()
-  if (!token) return effects.log('FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to a report server.')
-  if (!url) return effects.log(`${env.FACTORY_REPORT_URL !== undefined ? 'FACTORY_REPORT_URL' : 'MARGE_API_URL'} is empty, so the factory is not reporting to a report server.`)
+  if (!token) return 'FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to a report server.'
+  if (!url) return `${env.FACTORY_REPORT_URL !== undefined ? 'FACTORY_REPORT_URL' : 'MARGE_API_URL'} is empty, so the factory is not reporting to a report server.`
+  return { url, token }
+}
+
+export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, stop: Promise<void>): Promise<void> {
+  const target = reportTarget(env)
+  if (typeof target === 'string') return effects.log(target)
+  const { url, token } = target
 
   let stopping = false
   const waking = new AbortController()
@@ -231,7 +238,6 @@ export interface OnboardingSource {
   list: Requirement[]
   results: ResultStore
   onboarder: Onboarder
-  repoIdOf(repoPath: string): string
 }
 
 export function repoIdOfClone(repoPath: string): string {
@@ -239,10 +245,10 @@ export function repoIdOfClone(repoPath: string): string {
 }
 
 // Each running repo as GitHub names it, read afresh so a repo added while the watcher runs is included.
-export function watchedRepos(repos: RepoConfig[], repoIdOf: (repoPath: string) => string, log: (message: string) => void): Watched[] {
+export function watchedRepos(repos: RepoConfig[], log: (message: string) => void): Watched[] {
   return repos.flatMap(({ path: repoPath, base }) => {
     try {
-      return [{ repo: repoIdOf(repoPath), base }]
+      return [{ repo: repoIdOfClone(repoPath), base }]
     } catch (error) {
       log(`repo checks: cannot read the origin of ${repoPath}: ${(error as Error).message.split('\n')[0]}`)
       return []
@@ -259,7 +265,7 @@ function fileMark(file: string): string {
 // The real world for the sender: the factory's store and log, the watched repos and the network.
 export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource): SyncEffects {
   const events = path.join(home, 'events.jsonl')
-  const watched = () => watchedRepos(repos, onboarding!.repoIdOf, log)
+  const watched = () => watchedRepos(repos, log)
   return {
     store,
     signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json'))]),
@@ -291,7 +297,7 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
       const reply = await response.json().catch(() => null)
       return { status: response.status, reply }
     },
-    onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list, log), answers: onboarding.onboarder.answers() },
+    onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list), answers: onboarding.onboarder.answers() },
     received: (requests) => onboarding?.onboarder.receive(requests),
     delivered: (ids) => onboarding?.onboarder.delivered(ids),
     now: () => new Date(),

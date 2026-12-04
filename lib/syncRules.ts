@@ -19,9 +19,9 @@ export type OnboardResult =
   | { id: string; outcome: 'cannot_open'; base: null; baseSha: null; checkedAt: null; checks: []; fixPrompt: null }
 export interface OnboardRequest { id: string; repo: string; greptileInstalled: boolean }
 
-const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
+export const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
 
-function isUtcTime(value: unknown): boolean {
+export function isUtcTime(value: unknown): boolean {
   if (typeof value !== 'string' || !UTC.test(value) || Number.isNaN(Date.parse(value))) return false
   return new Date(value).toISOString().slice(0, 19) === value.slice(0, 19)
 }
@@ -40,17 +40,17 @@ export function checkRequirements(list: Requirement[]): void {
     if (!REQUIREMENT_ID.test(requirement.id)) throw new Error(`${named} has an id the report server refuses.`)
     if (seen.has(requirement.id)) throw new Error(`${named} is listed twice.`)
     seen.add(requirement.id)
-    if (!text(requirement.title, 40)) throw new Error(`${named} has a title that is empty or over 40 characters.`)
-    if (!text(requirement.description, 300)) throw new Error(`${named} has a description that is empty or over 300 characters.`)
+    if (!isText(requirement.title, 40)) throw new Error(`${named} has a title that is empty or over 40 characters.`)
+    if (!isText(requirement.description, 300)) throw new Error(`${named} has a description that is empty or over 300 characters.`)
     if (requirement.scope !== 'repo' && requirement.scope !== 'github') throw new Error(`${named} has a scope that is neither "repo" nor "github".`)
   }
 }
 
 function stepProblem(step: Step): string | null {
-  if (!text(step.title, 80)) return 'its step title is empty or over 80 characters'
-  if (!text(step.text, 400)) return 'its step text is empty or over 400 characters'
-  if (!text(step.linkLabel, 40)) return 'its step link label is empty or over 40 characters'
-  if (!text(step.url, 500) || !step.url.startsWith('https://')) return 'its step url is not an https:// address of at most 500 characters'
+  if (!isText(step.title, 80)) return 'its step title is empty or over 80 characters'
+  if (!isText(step.text, 400)) return 'its step text is empty or over 400 characters'
+  if (!isText(step.linkLabel, 40)) return 'its step link label is empty or over 40 characters'
+  if (!isText(step.url, 500) || !step.url.startsWith('https://')) return 'its step url is not an https:// address of at most 500 characters'
   return null
 }
 
@@ -68,12 +68,12 @@ function checkProblem(check: Check, scope: Requirement['scope']): string | null 
 function fixPromptProblem(checks: Check[], fixPrompt: string | null, scopes: Map<string, Requirement['scope']>): string | null {
   const repoFails = checks.some((check) => check.status === 'fail' && scopes.get(check.requirementId) === 'repo')
   if (!repoFails) return fixPrompt === null ? null : 'it has a fix prompt but no failing repo requirement'
-  if (!text(fixPrompt, MAX_FIX_PROMPT)) return 'a repo requirement fails and its fix prompt is missing, empty or over 16,384 characters'
+  if (!isText(fixPrompt, MAX_FIX_PROMPT)) return 'a repo requirement fails and its fix prompt is missing, empty or over 16,384 characters'
   return null
 }
 
 function headerProblem(base: unknown, baseSha: unknown, checkedAt: unknown): string | null {
-  if (!text(base, 200)) return 'its base is empty or over 200 characters'
+  if (!isText(base, 200)) return 'its base is empty or over 200 characters'
   if (baseSha !== null && !(typeof baseSha === 'string' && SHA.test(baseSha))) return 'its base commit is not 7 to 40 lower-case hex characters'
   if (checkedAt !== null && !isUtcTime(checkedAt)) return 'its check time is not a UTC time'
   return null
@@ -108,9 +108,9 @@ export function cleanRepos(entries: RepoEntry[], list: Requirement[], log: (mess
         continue
       }
       const checks = cleanChecks(entry, scopes, log)
-      const promptWhy = fixPromptProblem(checks, entry.fixPrompt, scopes)
       const repoFails = checks.some((check) => check.status === 'fail' && scopes.get(check.requirementId) === 'repo')
-      if (repoFails && promptWhy) {
+      const promptWhy = repoFails ? fixPromptProblem(checks, entry.fixPrompt, scopes) : null
+      if (promptWhy) {
         drop(entry.repo, promptWhy)
         continue
       }
@@ -130,6 +130,7 @@ export function answerProblem(result: OnboardResult, list: Requirement[]): strin
   if (result.outcome !== 'added' && result.outcome !== 'not_added') return `its outcome "${result.outcome}" is not one the report server knows`
   const header = headerProblem(result.base, result.baseSha, result.checkedAt)
   if (header) return header
+  if (result.baseSha === null) return 'it has no base commit'
   if (result.checkedAt === null) return 'it has no check time'
   const scopes = scopesOf(list)
   const seen = new Set<string>()
@@ -143,7 +144,7 @@ export function answerProblem(result: OnboardResult, list: Requirement[]): strin
   }
   if (seen.size !== list.length) return `it has ${seen.size} checks for ${list.length} requirements`
   const failing = result.checks.some((check) => check.status === 'fail')
-  if (result.outcome === 'added' && (failing || result.fixPrompt !== null)) return 'it says added but has a failing check or a fix prompt'
+  if (result.outcome === 'added' && failing) return 'it says added but has a failing check'
   if (result.outcome === 'not_added' && !failing) return 'it says not added but no check fails'
   return fixPromptProblem(result.checks, result.fixPrompt, scopes)
 }

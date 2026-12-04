@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { readRepo, type GithubDeps } from './github.ts'
+import { failureDetail, readRepo, type GithubDeps } from './github.ts'
 import type { ResultStore } from './repos.ts'
 import { evaluate } from './requirements.ts'
 import type { OnboardRequest, OnboardResult } from './syncRules.ts'
@@ -37,12 +37,21 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 
 const cannotOpen = (id: string): OnboardResult => ({ id, outcome: 'cannot_open', base: null, baseSha: null, checkedAt: null, checks: [], fixPrompt: null })
 
+const readEntries = (file: string): Record<string, Entry> => (fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Entry>) : {})
+
+export function pendingAnswers(home: string): OnboardResult[] {
+  return Object.values(readEntries(path.join(home, 'onboard.json')))
+    .filter((entry) => !entry.delivered)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((entry) => entry.result)
+}
+
 export function createOnboarder(effects: OnboardEffects): Onboarder {
   const file = path.join(effects.home, 'onboard.json')
   const working = new Set<string>()
   let chain: Promise<void> = Promise.resolve()
 
-  const read = (): Record<string, Entry> => (fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Entry>) : {})
+  const read = () => readEntries(file)
   const write = (entries: Record<string, Entry>) => {
     const cutoff = effects.now().getTime() - KEEP_MS
     const kept = Object.fromEntries(Object.entries(entries).filter(([, entry]) => Date.parse(entry.at) >= cutoff))
@@ -76,13 +85,14 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
   }
 
   const handle = async ({ id, repo, greptileInstalled }: OnboardRequest): Promise<void> => {
+    if (repo.split('/').some((part) => part === '.' || part === '..')) return record(cannotOpen(id))
     const reading = await readRepo(repo, null, effects.store.greptile(repo) || greptileInstalled, effects.github)
     if (reading.state !== 'read') return record(cannotOpen(id))
     const { facts } = reading
     const { checks, fixPrompt } = evaluate(facts, effects.bot, 'add')
     const header = { base: facts.base, baseSha: facts.sha.slice(0, 7).toLowerCase(), checkedAt: effects.now().toISOString() }
-    if (greptileInstalled || facts.greptile) effects.store.attest(facts.repo)
     if (checks.some((check) => check.status === 'fail')) return record({ id, outcome: 'not_added', ...header, checks, fixPrompt })
+    if (greptileInstalled || facts.greptile) effects.store.attest(facts.repo)
 
     const [owner, name] = facts.repo.split('/')
     const dest = path.join(effects.home, 'repos', owner, name)
@@ -104,7 +114,7 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
       }
       addToWatch(dest, facts.base)
     }
-    effects.store.put(facts.repo, { base: facts.base, sha: facts.sha, checkedAt: header.checkedAt, checks, fixPrompt: null, greptile: true })
+    effects.store.put(facts.repo, { base: facts.base, sha: facts.sha, checkedAt: header.checkedAt, checks, fixPrompt: null })
     record({ id, outcome: 'added', ...header, checks, fixPrompt: null })
   }
 
@@ -125,11 +135,7 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
         })
       }
     },
-    answers: () =>
-      Object.values(read())
-        .filter((entry) => !entry.delivered)
-        .sort((a, b) => a.at.localeCompare(b.at))
-        .map((entry) => entry.result),
+    answers: () => pendingAnswers(effects.home),
     delivered(ids) {
       const entries = read()
       for (const id of ids) if (entries[id]) entries[id].delivered = true
@@ -157,7 +163,7 @@ export function realClone(token: () => Promise<string>): OnboardEffects['clone']
       })
     } catch (error) {
       fs.rmSync(dest, { recursive: true, force: true })
-      const detail = ((error as Error).message ?? '').split(secret).join('***').split('\n')[0]
+      const detail = failureDetail(error).split(secret).join('***')
       throw new Error(`git clone of ${url} failed: ${detail}`)
     }
   }
