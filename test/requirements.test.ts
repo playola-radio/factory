@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { evaluate, requirements, type RepoFacts } from '../lib/requirements.ts'
+import { evaluate, lostAccessCheck, requirements, type RepoFacts } from '../lib/requirements.ts'
 import { checkRequirements } from '../lib/syncRules.ts'
 
 const QA = '# Repo\n\n## QA\n\nRun the tests with make test and lint with make lint. Record proof as a screenshot.\n'
@@ -131,4 +131,12 @@ test('a long base name keeps every detail and step within its limit', () => {
     assert.ok((c.step?.text ?? '').length <= 400)
   }
   assert.ok(result.fixPrompt!.length <= 16384)
+})
+
+test('lostAccessCheck fails the push check with the same step the watched push check gives', () => {
+  const lost = lostAccessCheck('o/n', BOT)
+  assert.equal(lost.requirementId, 'marge_watson_push')
+  assert.equal(lost.status, 'fail')
+  assert.equal(lost.detail, "marge-watson can't see this repo.")
+  assert.deepEqual(lost.step, check('marge_watson_push', { canPush: false }).step)
 })

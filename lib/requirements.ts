@@ -42,16 +42,24 @@ const fail = (requirementId: string, detail: string, step: Step | null = null): 
   step: step && { ...step, text: cut(step.text, STEP_TEXT_LIMIT) },
 })
 
-function pushCheck(facts: RepoFacts, bot: string, context: Context): Check {
-  if (facts.canPush) return pass('marge_watson_push')
+function pushStep(repo: string, bot: string, context: Context): Step {
   const login = cut(bot, 39)
   const next = context === 'add' ? 'check again' : 'wait for the next check'
-  return fail('marge_watson_push', `${login} has read access only.`, {
+  return {
     title: `Give ${login} write access`,
     text: `Settings → Collaborators and teams → Add people → ${login}, role Write. Then ${next}.`,
     linkLabel: 'Open collaborator settings',
-    url: `https://github.com/${facts.repo}/settings/access`,
-  })
+    url: `https://github.com/${repo}/settings/access`,
+  }
+}
+
+function pushCheck(facts: RepoFacts, bot: string, context: Context): Check {
+  if (facts.canPush) return pass('marge_watson_push')
+  return fail('marge_watson_push', `${cut(bot, 39)} has read access only.`, pushStep(facts.repo, bot, context))
+}
+
+export function lostAccessCheck(repo: string, bot: string): Check {
+  return fail('marge_watson_push', `${cut(bot, 39)} can't see this repo.`, pushStep(repo, bot, 'watched'))
 }
 
 function greptileCheck(facts: RepoFacts, context: Context): Check {
