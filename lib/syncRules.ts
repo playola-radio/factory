@@ -4,14 +4,16 @@ import type { Check, Requirement, Step } from './requirements.ts'
 // them is refused whole, so everything here is checked before it is sent.
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-export const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 export const MAX_RESULTS = 20
 
 const REQUIREMENT_ID = /^[a-z][a-z0-9_]{0,39}$/
 const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/
 const SHA = /^[0-9a-f]{7,40}$/
 const MAX_REPOS = 50
-const MAX_FIX_PROMPT = 16384
+export const MAX_FIX_PROMPT = 16384
+export const DETAIL_LIMIT = 300
+export const STEP_TEXT_LIMIT = 400
 
 export interface RepoEntry { repo: string; base: string; baseSha: string | null; checkedAt: string | null; checks: Check[]; fixPrompt: string | null }
 export type OnboardResult =
@@ -41,14 +43,14 @@ export function checkRequirements(list: Requirement[]): void {
     if (seen.has(requirement.id)) throw new Error(`${named} is listed twice.`)
     seen.add(requirement.id)
     if (!isText(requirement.title, 40)) throw new Error(`${named} has a title that is empty or over 40 characters.`)
-    if (!isText(requirement.description, 300)) throw new Error(`${named} has a description that is empty or over 300 characters.`)
+    if (!isText(requirement.description, DETAIL_LIMIT)) throw new Error(`${named} has a description that is empty or over 300 characters.`)
     if (requirement.scope !== 'repo' && requirement.scope !== 'github') throw new Error(`${named} has a scope that is neither "repo" nor "github".`)
   }
 }
 
 function stepProblem(step: Step): string | null {
   if (!isText(step.title, 80)) return 'its step title is empty or over 80 characters'
-  if (!isText(step.text, 400)) return 'its step text is empty or over 400 characters'
+  if (!isText(step.text, STEP_TEXT_LIMIT)) return 'its step text is empty or over 400 characters'
   if (!isText(step.linkLabel, 40)) return 'its step link label is empty or over 40 characters'
   if (!isText(step.url, 500) || !step.url.startsWith('https://')) return 'its step url is not an https:// address of at most 500 characters'
   return null
@@ -58,7 +60,7 @@ function checkProblem(check: Check, scope: Requirement['scope']): string | null 
   if (check.status !== 'pass' && check.status !== 'fail') return 'its status is neither pass nor fail'
   if (check.detail === null) {
     if (check.status === 'fail') return 'it fails without a detail'
-  } else if (typeof check.detail !== 'string' || check.detail.length > 300) return 'its detail is over 300 characters'
+  } else if (typeof check.detail !== 'string' || check.detail.length > DETAIL_LIMIT) return 'its detail is over 300 characters'
   const needsStep = check.status === 'fail' && scope === 'github'
   if (needsStep && !check.step) return 'it fails a github requirement without a step'
   if (!needsStep && check.step) return 'it has a step but is not a failing github requirement'

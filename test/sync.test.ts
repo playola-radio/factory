@@ -9,7 +9,7 @@ import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
 import type { Claim, FactoryEvent, PrReport, Store } from '../lib/store.ts'
-import { previewBody, realSyncEffects, reportTarget, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, syncLoop } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
@@ -156,6 +156,9 @@ test('with no token nothing is sent, the sender says so once and stops', async (
   assert.deepEqual(pushes, [])
   assert.equal(logs.length, 1)
   assert.match(logs[0], /FACTORY_REPORT_TOKEN/)
+  const blank = await run({ env: { FACTORY_REPORT_TOKEN: '  ' }, seconds: 600 })
+  assert.deepEqual(blank.pushes, [])
+  assert.match(blank.logs[0], /FACTORY_REPORT_TOKEN/)
 })
 
 test('an empty FACTORY_REPORT_URL turns reporting off, even with MARGE_API_URL set', async () => {
@@ -311,12 +314,6 @@ test('a requirement list the report server would refuse fails the push and is lo
   assert.match(logs.join('\n'), /requirement list/)
 })
 
-test('an onboarding read that throws fails the push', async () => {
-  const { pushes, logs } = await run({ onboarding: () => { throw new Error('checks file is unreadable') } })
-  assert.deepEqual(pushes, [])
-  assert.match(logs.join('\n'), /unreadable/)
-})
-
 test('a delivered that throws after a good push is logged and the cursor is still saved', async () => {
   const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
   record(store, 'design claimed')
@@ -383,8 +380,3 @@ test('real effects notice new check results and answers, and see a repo added to
   assert.equal(effects.repos().length, 1)
 })
 
-test('reporting is off for an empty address or a blank token, and on otherwise', () => {
-  assert.equal(typeof reportTarget({ ...ENV, FACTORY_REPORT_URL: '' }), 'string')
-  assert.equal(typeof reportTarget({ FACTORY_REPORT_TOKEN: '  ' }), 'string')
-  assert.deepEqual(reportTarget({ ...ENV, FACTORY_REPORT_URL: 'http://localhost:9090//' }), { url: 'http://localhost:9090', token: 'secret-token' })
-})

@@ -7,7 +7,6 @@ import test from 'node:test'
 import type { GithubDeps } from '../lib/github.ts'
 import { checkLoop, checkOnce, fileResultStore, repoEntries, RECHECK_MS, type CheckEffects, type ResultStore, type StoredResult } from '../lib/repos.ts'
 import { requirements, type Check } from '../lib/requirements.ts'
-import { UTC } from '../lib/syncRules.ts'
 
 const BOT = 'marge-watson'
 const SHA = 'a'.repeat(40)
@@ -117,7 +116,7 @@ test('repoEntries sends a 7-character base commit, the check time, and checks in
   store.put('o/n', result)
   const [entry] = repoEntries([{ repo: 'o/n', base: 'main' }], store, requirements(BOT))
   assert.equal(entry.baseSha, 'aaaaaaa')
-  assert.match(entry.checkedAt!, UTC)
+  assert.equal(entry.checkedAt, T0.toISOString())
   assert.deepEqual(entry.checks.map((c) => c.requirementId), requirements(BOT).map((r) => r.id))
   assert.equal(entry.fixPrompt, 'fix it')
 })

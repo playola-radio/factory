@@ -100,7 +100,7 @@ async function checkRepo({ repo, base }: Watched, effects: CheckEffects): Promis
   apply(repo, base, head, effects)
 }
 
-export async function checkOnce(effects: CheckEffects): Promise<void> {
+export async function checkOnce(effects: Omit<CheckEffects, 'sleep'>): Promise<void> {
   for (const watched of effects.watched()) {
     try {
       await checkRepo(watched, effects)

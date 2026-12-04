@@ -120,7 +120,6 @@ function nextPush(effects: SyncEffects) {
   const watched = effects.repos()
   const onboarding = effects.onboarding()
   const part: { requirements?: Requirement[]; repos?: RepoEntry[]; results?: OnboardResult[] } = {}
-  const sentIds: string[] = []
   const rejectedIds: string[] = []
   let moreAnswers = false
   if (onboarding) {
@@ -139,7 +138,6 @@ function nextPush(effects: SyncEffects) {
       } else if (results.length === MAX_RESULTS) moreAnswers = true
       else {
         results.push(result)
-        sentIds.push(result.id)
         seen.add(result.id)
       }
     }
@@ -170,7 +168,7 @@ function nextPush(effects: SyncEffects) {
     artifacts,
     ...(part.results && { onboardResults: part.results }),
   }
-  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), sentIds, rejectedIds, more: moreAnswers || end < (pending.at(-1)?.end ?? cursor) }
+  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), sentIds: (part.results ?? []).map((result) => result.id), rejectedIds, more: moreAnswers || end < (pending.at(-1)?.end ?? cursor) }
 }
 
 // The body the next push would carry, without its history, for looking at what the factory is about to say about repos.

@@ -1,4 +1,5 @@
 import { renderPrompt } from './prompts.ts'
+import { DETAIL_LIMIT, MAX_FIX_PROMPT, STEP_TEXT_LIMIT } from './syncRules.ts'
 
 type Scope = 'repo' | 'github'
 export interface Requirement { id: string; title: string; description: string; scope: Scope }
@@ -15,10 +16,6 @@ export interface RepoFacts {
   greptile: boolean
 }
 type Context = 'watched' | 'add'
-
-const DETAIL_LIMIT = 300
-const STEP_TEXT_LIMIT = 400
-const PROMPT_LIMIT = 16384
 
 const cut = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, limit - 1)}…`)
 
@@ -113,7 +110,7 @@ function fixPrompt(facts: RepoFacts, failed: string[], bot: string): string | nu
   const items = needed
     .map((id, index) => `${index + 1}. ${renderPrompt(`parts/onboard-${id}`, { file }).replace(/\n/g, '\n   ')}`)
     .join('\n')
-  return cut(renderPrompt('onboard-fix', { repo: facts.repo, base, items }), PROMPT_LIMIT)
+  return cut(renderPrompt('onboard-fix', { repo: facts.repo, base, items }), MAX_FIX_PROMPT)
 }
 
 export function evaluate(facts: RepoFacts, bot: string, context: Context): { checks: Check[]; fixPrompt: string | null } {

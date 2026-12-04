@@ -188,12 +188,14 @@ test('headCommit returns the sha, or why there is none', async () => {
   assert.deepEqual(await headCommit('o/n', 'develop', world({}).deps), { state: 'missing' })
   const noBase = healthy({ '/repos/o/n/commits/develop': { status: 422 } })
   assert.deepEqual(await headCommit('o/n', 'develop', noBase.deps), { state: 'no base' })
-})
-
-test('headCommit makes one request for a healthy base, and asks about the repo only when the base is not there', async () => {
   const healthyWorld = healthy()
   await headCommit('o/n', 'develop', healthyWorld.deps)
   assert.equal(healthyWorld.calls.length, 1)
+})
+
+test('a 422 on the repo lookup throws instead of being read as a repo', async () => {
+  const w = healthy({ '/repos/o/n': { status: 422 } })
+  await assert.rejects(readRepo('o/n', null, false, w.deps), /GitHub answered 422/)
 })
 
 test('a 422 on a file read throws instead of being taken as the file', async () => {

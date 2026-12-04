@@ -231,6 +231,16 @@ test('a ticked request that ends not_added does not attest Greptile', async () =
   assert.equal(w.effects.store.greptile('o/n'), false)
 })
 
+test('a ticked request whose clone fails leaves Greptile unattested', async () => {
+  const w = world()
+  w.state.cloneFails = true
+  const onboarder = createOnboarder(w.effects)
+  onboarder.receive([req(ID1, 'o/n', true)])
+  await onboarder.idle()
+  assert.deepEqual(onboarder.answers(), [])
+  assert.equal(w.effects.store.greptile('o/n'), false)
+})
+
 test('a repo name with a dot part is answered cannot_open without calling GitHub', async () => {
   const w = world()
   const onboarder = createOnboarder(w.effects)

@@ -92,7 +92,6 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
     const { checks, fixPrompt } = evaluate(facts, effects.bot, 'add')
     const header = { base: facts.base, baseSha: facts.sha.slice(0, 7).toLowerCase(), checkedAt: effects.now().toISOString() }
     if (checks.some((check) => check.status === 'fail')) return record({ id, outcome: 'not_added', ...header, checks, fixPrompt })
-    if (greptileInstalled || facts.greptile) effects.store.attest(facts.repo)
 
     const [owner, name] = facts.repo.split('/')
     const dest = path.join(effects.home, 'repos', owner, name)
@@ -114,6 +113,7 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
       }
       addToWatch(dest, facts.base)
     }
+    effects.store.attest(facts.repo)
     effects.store.put(facts.repo, { base: facts.base, sha: facts.sha, checkedAt: header.checkedAt, checks, fixPrompt: null })
     record({ id, outcome: 'added', ...header, checks, fixPrompt: null })
   }

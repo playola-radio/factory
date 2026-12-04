@@ -117,7 +117,7 @@ async function syncPreview(configPath: string): Promise<string> {
     attest: () => {},
   }
   const log = (message: string) => console.error(message)
-  await checkOnce({ watched: () => watchedRepos(config.repos, log), github, store: results, bot, now: () => new Date(), sleep: async () => {}, log })
+  await checkOnce({ watched: () => watchedRepos(config.repos, log), github, store: results, bot, now: () => new Date(), log })
   const onboarder: Onboarder = { receive: () => {}, answers: () => pendingAnswers(HOME), delivered: () => {}, idle: async () => {} }
   const effects = realSyncEffects(HOME, diskStore(HOME), config.repos, new Map(), async () => {}, log, { list: requirements(bot), results, onboarder })
   return previewBody(effects)
