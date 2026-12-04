@@ -11,6 +11,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 | `gate-break.md` | Each gate round, to find what is wrong | the outside model | no |
 | `gate-excess.md` | The first gate round, and any later round whose fix added more lines than it removed, to find what can be deleted | the outside model | no |
 | `gate-fix.md` | A gate round found something | Claude | yes |
+| `onboard-fix.md` | A watched repo or an add request is missing something in its own files, once per repo | Claude | yes |
 | `review-fix.md` | Reviewers commented, a check failed or the base branch conflicts; also to answer the owner's questions on a PR it just merged | Claude | yes |
 | `review-plan.md` | `factory finalize` reviews a plan | the other model than the plan's author | no |
 
@@ -18,6 +19,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 
 - `merge-*.md` goes into `finish.md`, after the latest base branch is merged in.
 - `situation-*.md` goes into `review-fix.md`: whether the PR is open, has conflicts or is already merged.
+- `onboard-*.md` goes into `onboard-fix.md`, one per requirement the repo does not meet: agent instructions, a QA section, a demo environment and a design canvas.
 - `no-delegation-*.md` goes into the reviewer prompts. The Claude one forbids skills, so it is never sent to a Claude run that writes code, which may use the skills its repo lists.
 
 The answer each prompt asks for is checked against its schema in `schemas/`.
