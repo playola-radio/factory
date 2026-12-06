@@ -11,7 +11,14 @@ import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/b
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
-import { realSyncEffects, syncLoop } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
+import type { OnboardingSource } from '../lib/sync.ts'
+import { realGithubDeps } from '../lib/github.ts'
+import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
+import type { ResultStore, StoredResult } from '../lib/repos.ts'
+import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
+import type { Onboarder } from '../lib/onboard.ts'
+import { requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
 import { baseView, realWorkshop } from '../lib/workshop.ts'
@@ -42,7 +49,11 @@ const USAGE = `Usage:
                                   SIGTERM; a repo whose build exits non-zero is left until the watcher restarts;
                                   reports every change, and a heartbeat each minute, to the report server
                                   (FACTORY_REPORT_TOKEN turns it on; FACTORY_REPORT_URL is the server's address, with MARGE_API_URL
-                                  still accepted in its place)
+                                  still accepted in its place); with it on, also checks every watched repo against the
+                                  repo requirements and answers marge's add requests
+  factory sync-preview [--config <path>]
+                                  print the body a push would carry, checking every watched repo live on GitHub,
+                                  without sending, writing or cloning anything (needs no FACTORY_REPORT_TOKEN)
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -89,6 +100,27 @@ async function finalize(repoArg: string, numberArg: string | undefined, options:
   if (report.state === 'review found problems') saveReviewFindings(runDir, report.findings)
   if (report.state === 'finished') saveReviewFindings(runDir, report.remainingFindings)
   return { ...report, design: design.name, reviewer, runDir }
+}
+
+// The push body for the real watch.json, with every repo read live and nothing sent, written or cloned.
+async function syncPreview(configPath: string): Promise<string> {
+  if (!fs.existsSync(configPath)) throw new Error(`No watch config at ${configPath}. Create it or pass --config.`)
+  const config = loadWatchConfig(fs.readFileSync(configPath, 'utf8'), realIsGitClone, os.homedir())
+  const bot = readSettings(HOME).githubActor.login
+  const github = realGithubDeps(bot)
+  const stored = fileResultStore(path.join(HOME, 'repo-checks.json'))
+  const found = new Map<string, StoredResult | null>()
+  const results: ResultStore = {
+    get: (repo) => found.get(repo.toLowerCase()) ?? null,
+    put: (repo, result) => void found.set(repo.toLowerCase(), result),
+    greptile: (repo) => stored.greptile(repo),
+    attest: () => {},
+  }
+  const log = (message: string) => console.error(message)
+  await checkOnce({ watched: () => watchedRepos(config.repos, log), github, store: results, bot, now: () => new Date(), log })
+  const onboarder: Onboarder = { receive: () => {}, answers: () => pendingAnswers(HOME), delivered: () => {}, idle: async () => {} }
+  const effects = realSyncEffects(HOME, diskStore(HOME), config.repos, new Map(), async () => {}, log, { list: requirements(bot), results, onboarder })
+  return previewBody(effects)
 }
 
 async function main() {
@@ -177,11 +209,42 @@ async function main() {
     })
     const effects = realWatchEffects(import.meta.filename)
     const paused: Paused = new Map()
-    const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log)
+    const reporting = typeof reportTarget(process.env) !== 'string'
+    let source: OnboardingSource | undefined
+    let checker: Promise<void> = Promise.resolve()
+    let onboarder: Onboarder | undefined
+    if (reporting) {
+      const bot = readSettings(HOME).githubActor.login
+      const github = realGithubDeps(bot)
+      const results = fileResultStore(path.join(HOME, 'repo-checks.json'))
+      onboarder = createOnboarder({
+        github,
+        store: results,
+        bot,
+        home: HOME,
+        configPath,
+        running: config.repos,
+        repoIdOf: repoIdOfClone,
+        isGitClone: realIsGitClone,
+        homeDir: os.homedir(),
+        clone: realClone(github.token),
+        now: () => new Date(),
+        log: effects.log,
+      })
+      source = { list: requirements(bot), results, onboarder }
+      checker = checkLoop({ watched: () => watchedRepos(config.repos, effects.log), github, store: results, bot, now: () => new Date(), sleep: effects.sleep, log: effects.log }, stop).catch((error) => effects.log(`Stopped checking repos: ${error.message}`))
+    }
+    const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log, source)
     await Promise.all([
       watch(config, effects, stop, paused),
       syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to the report server: ${error.message}`)),
+      checker,
     ])
+    await onboarder?.idle()
+    return
+  }
+  if (command === 'sync-preview' && rest.length === 0) {
+    console.log(await syncPreview(values.config || path.join(HOME, 'watch.json')))
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)

@@ -1,8 +1,8 @@
 # Reporting to a report server
 
-`factory watch` tells a report server what it is building: it pushes to one endpoint, reads nothing back, and needs
-only the answer `204`. This file is the whole contract, so a server can be built from it alone. Playola's report
-server is marge. The sender is `lib/sync.ts` and the state it sends is built in `lib/snapshot.ts`; where this file
+`factory watch` tells a report server what it is building: it pushes to one endpoint and needs only the answer `204` or
+`200`; a `200` body carries marge's add requests (see "Repo requirements"), and nothing else is read back. This file is
+the whole contract, so a server can be built from it alone. Playola's report server is marge. The sender is `lib/sync.ts` and the state it sends is built in `lib/snapshot.ts`; where this file
 and that code disagree, the code is right.
 
 ## Environment
@@ -31,11 +31,12 @@ Answer `204` with no body, and only once everything in the push is stored:
 2. **Then the latest state** (`catalog` and `snapshot`), replacing the one before. Note the server's own time with
    it: the body has no send time, and that is how to tell when the factory last reported.
 
-The factory looks only at the status. It ignores the body, and any status other than `204` is a failure, which it
-logs and resends a minute later. The contract's other answers are:
+The factory looks at the status, and at the body only of a `200`. Any status other than `204` or `200` is a failure,
+which it logs and resends a minute later. The contract's other answers are:
 
 | Status | Body | When |
 |---|---|---|
+| 200 | `{ "onboardRequests": [ … ] }` | Instead of `204`, when people asked to add repos. Stored exactly as for `204`. See "Repo requirements". |
 | 401 | `{ "error": "unauthorized" }` | The header is missing or wrong, or the server has no token set. Check it before reading the body, comparing digests in constant time. |
 | 400 | `{ "error": "invalid_sync" }` | The body is not a JSON object or breaks a rule below. Store nothing. |
 | 413 | `{ "error": "invalid_sync" }` | The body is over 5 MB. Store nothing. |
@@ -46,18 +47,19 @@ keeps refusing one event gets nothing after it.
 
 ### Delivery
 
-- The factory checks for news every 5 seconds. It pushes when its event log has grown or a watched repo was paused or
-  un-paused, and otherwise 60 seconds after the last accepted push (the heartbeat). A saved change to a build that
+- The factory checks for news every 5 seconds. It pushes when its event log has grown, a watched repo was paused or
+  un-paused, or its repo checks (`repo-checks.json`) or add answers (`onboard.json`) changed, and otherwise 60 seconds after the last accepted push (the heartbeat). A saved change to a build that
   adds no event goes with the next push.
 - Each push is built from a full read of the factory's state at that moment, and nothing is sent if that read fails.
   A resend carries the latest state, never a stored copy.
 - No answer within 15 seconds, or no connection, is a failure like any other: logged, and tried again 60 seconds
   later. The server is never asked sooner. A failure never stops the watcher or a build.
-- History goes oldest first, and is resent until a push carrying it gets `204`. Only then does the factory move its
-  place in the log (`$FACTORY_HOME/sync.json`) and delete the reports it sent (`$FACTORY_HOME/artifacts/`). It can
+- History goes oldest first, and is resent until a push carrying it gets `200` or `204`. Only then does the factory
+  move its place in the log (`$FACTORY_HOME/sync.json`) and delete the reports it sent (`$FACTORY_HOME/artifacts/`). It can
   send the same event again, so the server must ignore ids it has.
-- One push carries at most 500 events, 50 artifacts and 4 MiB of the two together (a first event is sent whatever its
-  size). When more is waiting, the next push goes on the next 5-second check.
+- One push carries at most 500 events, 50 artifacts and 4 MiB of the events, artifacts and the repo parts
+  (`catalog.requirements`, `snapshot.repos` and `onboardResults`) together (a first event is sent whatever its size). When more is waiting, the next push goes on the next 5-second
+  check.
 - If the event log is shorter than the saved place, the log was replaced and is sent again from its start.
 - A log line that is not a JSON object, or breaks an event rule below, is logged and skipped for good.
 
@@ -114,7 +116,7 @@ keeps refusing one event gets nothing after it.
 }
 ```
 
-All four parts are always present. A push with nothing new has `"events": []` and `"artifacts": []`. A server should
+`catalog`, `snapshot`, `events` and `artifacts` are always present; `onboardResults` is sent only when an add answer is waiting. A push with nothing new has `"events": []` and `"artifacts": []`. A server should
 allow fields it does not know, since the factory may add some.
 
 **A UTC time** below is an ISO 8601 date-time ending `Z`, matching
@@ -236,3 +238,30 @@ A report over 256 KiB is sent as `{ "omitted": "<why>" }` instead.
 Text in events and reports comes from agents and tools and is sent as it is. It can hold characters some databases
 refuse (PostgreSQL's `text` and `jsonb` take neither NUL nor a lone UTF-16 surrogate): replace them before storing,
 or that push fails on every resend.
+
+## Repo requirements
+
+`catalog.requirements`, `snapshot.repos` and `onboardResults` carry what the factory knows about whether each repo
+meets what it needs to build there, and answer requests to add repos. They are sent only when the watcher can check
+repos, and `requirements` and `repos` always go together. The code is right where this section and it disagree:
+`lib/requirements.ts` is the list, `lib/syncRules.ts` the limits every body is checked against before it is sent, and
+`lib/onboard.ts` how an add request is handled.
+
+- **`catalog.requirements`**: the list of things a repo needs, each with an `id`, `title`, `description` and `scope`
+  (`repo` for what is in the repo's own files, `github` for what needs a person on GitHub). The factory owns the list;
+  show whatever the latest push says.
+- **`snapshot.repos`**: one entry per watched repo: `repo`, `base`, the base's commit (`baseSha`), when it was last
+  checked (`checkedAt`), one `check` per requirement (`pass` or `fail`, with a `detail` and, for a failing `github`
+  requirement, a `step` to follow) and a `fixPrompt` that is set exactly when a `repo` requirement fails. A repo not
+  checked yet has `null` for `baseSha`, `checkedAt` and `fixPrompt`, and no checks.
+- **`onboardResults`**: answers to add requests, at most 20 per push, each with the request's `id` and an `outcome`:
+  `added`, `not_added` (with the checks and fix prompt) or `cannot_open` (the repo is missing, hidden from the bot or
+  empty).
+
+Answer `200` with `{ "onboardRequests": [ { "id", "repo", "greptileInstalled" } ] }` to ask for a repo to be added
+(`id` a UUID, `repo` as `owner/name`). List a request on every reply until its answer arrives or you give up on it.
+
+An answer is resent on every push until a push carrying it gets `200` or `204`, so the server must ignore an answer it
+already stored. The factory keeps answers for 7 days.
+
+`factory sync-preview` prints the body the next push would carry, with `events` and `artifacts` left empty, without sending it.

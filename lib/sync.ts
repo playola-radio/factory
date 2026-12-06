@@ -7,6 +7,12 @@ import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
+import type { Onboarder } from './onboard.ts'
+import { repoEntries } from './repos.ts'
+import type { ResultStore, Watched } from './repos.ts'
+import type { Requirement } from './requirements.ts'
+import { MAX_RESULTS, UUID, answerProblem, checkRequirements, cleanRepos, isText, isUtcTime, readRequests } from './syncRules.ts'
+import type { OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
 // Pushes the factory's state to the report server (POST /v1/factory/sync, contract in docs/reporting.md): on every
@@ -19,8 +25,6 @@ const MAX_EVENTS = 500
 const MAX_ARTIFACTS = 50
 const MAX_HISTORY_BYTES = 4 * 1024 * 1024
 const DEFAULT_URL = 'https://api.marge.playola.fm'
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 
 export interface SyncEffects {
   store: Store
@@ -28,7 +32,12 @@ export interface SyncEffects {
   signature(): string
   repos(): WatchedRepo[]
   // Resolves the response status; rejects when no response came back.
-  post(url: string, token: string, body: string): Promise<number>
+  // The reply is the parsed JSON of a 200, or null when it was not JSON or the status was not 200.
+  post(url: string, token: string, body: string): Promise<{ status: number; reply: unknown }>
+  // The requirement list, each watched repo's checks and the answers waiting to go; null sends none of them.
+  onboarding(): { requirements: Requirement[]; repos: RepoEntry[]; answers: OnboardResult[] } | null
+  received(requests: OnboardRequest[]): void
+  delivered(ids: string[]): void
   now(): Date
   sleep(ms: number, signal: AbortSignal): Promise<void>
   log(message: string): void
@@ -47,10 +56,9 @@ interface Line {
 }
 
 function problemWith(event: LoggedEvent): string | null {
-  const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max
   if (!UUID.test(event.id) || !UUID.test(event.runId)) return 'its id or run id is not a lower-case uuid'
-  if (!UTC.test(event.at) || Number.isNaN(Date.parse(event.at)) || new Date(event.at).toISOString().slice(0, 19) !== event.at.slice(0, 19)) return `its time "${event.at}" is not a UTC time`
-  if (!text(event.repo, 200) || !text(event.design, 200) || !text(event.type, 60)) return 'its repo, design or type is missing or too long'
+  if (!isUtcTime(event.at)) return `its time "${event.at}" is not a UTC time`
+  if (!isText(event.repo, 200) || !isText(event.design, 200) || !isText(event.type, 60)) return 'its repo, design or type is missing or too long'
   if (event.pr !== undefined && (!Number.isInteger(event.pr) || event.pr < 1)) return `its PR "${event.pr}" is not a positive whole number`
   if (event.artifactId !== undefined && !UUID.test(event.artifactId)) return 'its report id is not a lower-case uuid'
   return null
@@ -109,11 +117,36 @@ function nextPush(effects: SyncEffects) {
   const saved = store.syncCursor()
   const cursor = saved > Buffer.byteLength(text) ? 0 : saved
   const lines = readLog(text, log, cursor)
-  const repos = effects.repos()
+  const watched = effects.repos()
+  const onboarding = effects.onboarding()
+  const part: { requirements?: Requirement[]; repos?: RepoEntry[]; results?: OnboardResult[] } = {}
+  const rejectedIds: string[] = []
+  let moreAnswers = false
+  if (onboarding) {
+    checkRequirements(onboarding.requirements)
+    part.requirements = onboarding.requirements
+    part.repos = cleanRepos(onboarding.repos, onboarding.requirements, log)
+    const results: OnboardResult[] = []
+    const seen = new Set<string>()
+    for (const result of onboarding.answers) {
+      if (seen.has(result.id)) continue
+      const why = answerProblem(result, onboarding.requirements)
+      if (why) {
+        log(`Not sending the answer to add request ${result.id} to the report server: ${why}.`)
+        rejectedIds.push(result.id)
+        seen.add(result.id)
+      } else if (results.length === MAX_RESULTS) moreAnswers = true
+      else {
+        results.push(result)
+        seen.add(result.id)
+      }
+    }
+    if (results.length > 0) part.results = results
+  }
   const events: object[] = []
   const artifacts: Artifact[] = []
   let end = cursor
-  let bytes = 0
+  let bytes = Buffer.byteLength(JSON.stringify(part))
   const pending = lines.filter((line) => line.end > cursor)
   for (const { end: lineEnd, event } of pending) {
     if (event) {
@@ -128,15 +161,34 @@ function nextPush(effects: SyncEffects) {
     end = lineEnd
   }
   const known = lines.flatMap((line) => (line.event ? [line.event] : []))
-  const body = JSON.stringify({ catalog: CATALOG, snapshot: snapshot(repos, known, effects.now()), events, artifacts })
-  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), more: end < (pending.at(-1)?.end ?? cursor) }
+  const body = {
+    catalog: part.requirements ? { ...CATALOG, requirements: part.requirements } : CATALOG,
+    snapshot: { ...snapshot(watched, known, effects.now()), ...(part.repos && { repos: part.repos }) },
+    events,
+    artifacts,
+    ...(part.results && { onboardResults: part.results }),
+  }
+  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), sentIds: (part.results ?? []).map((result) => result.id), rejectedIds, more: moreAnswers || end < (pending.at(-1)?.end ?? cursor) }
+}
+
+// The body the next push would carry, without its history, for looking at what the factory is about to say about repos.
+export function previewBody(effects: SyncEffects): string {
+  return JSON.stringify({ ...nextPush(effects).body, events: [], artifacts: [] }, null, 2)
+}
+
+// Where to report, or why reporting is off.
+export function reportTarget(env: NodeJS.ProcessEnv): { url: string; token: string } | string {
+  const url = (env.FACTORY_REPORT_URL ?? env.MARGE_API_URL ?? DEFAULT_URL).replace(/\/+$/, '')
+  const token = env.FACTORY_REPORT_TOKEN?.trim()
+  if (!token) return 'FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to a report server.'
+  if (!url) return `${env.FACTORY_REPORT_URL !== undefined ? 'FACTORY_REPORT_URL' : 'MARGE_API_URL'} is empty, so the factory is not reporting to a report server.`
+  return { url, token }
 }
 
 export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, stop: Promise<void>): Promise<void> {
-  const url = (env.FACTORY_REPORT_URL ?? env.MARGE_API_URL ?? DEFAULT_URL).replace(/\/+$/, '')
-  const token = env.FACTORY_REPORT_TOKEN?.trim()
-  if (!token) return effects.log('FACTORY_REPORT_TOKEN is not set, so the factory is not reporting to a report server.')
-  if (!url) return effects.log(`${env.FACTORY_REPORT_URL !== undefined ? 'FACTORY_REPORT_URL' : 'MARGE_API_URL'} is empty, so the factory is not reporting to a report server.`)
+  const target = reportTarget(env)
+  if (typeof target === 'string') return effects.log(target)
+  const { url, token } = target
 
   let stopping = false
   const waking = new AbortController()
@@ -155,13 +207,22 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
       const signature = effects.signature()
       if (now >= retryAt && (more || signature !== sentSignature || now >= heartbeatAt)) {
         const push = nextPush(effects)
-        const status = await effects.post(`${url}/v1/factory/sync`, token, push.body)
-        if (status !== 204) throw new Error(`the report server answered ${status}`)
+        if (push.rejectedIds.length > 0) effects.delivered(push.rejectedIds)
+        const { status, reply } = await effects.post(`${url}/v1/factory/sync`, token, JSON.stringify(push.body))
+        if (status !== 204 && status !== 200) throw new Error(`the report server answered ${status}`)
+        if (status === 200) effects.received(readRequests(reply, effects.log))
         effects.store.saveSyncCursor(push.end)
         for (const id of push.artifactIds) effects.store.forgetArtifact(id)
         sentSignature = signature
         heartbeatAt = now + HEARTBEAT_MS
         more = push.more
+        if (push.sentIds.length > 0) {
+          try {
+            effects.delivered(push.sentIds)
+          } catch (error) {
+            effects.log(`Could not mark answers as delivered: ${(error as Error).message}`)
+          }
+        }
       }
     } catch (error) {
       effects.log(`Could not report to the report server; trying again in a minute: ${(error as Error).message}`)
@@ -171,15 +232,49 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
   }
 }
 
+export interface OnboardingSource {
+  list: Requirement[]
+  results: ResultStore
+  onboarder: Onboarder
+}
+
+export function repoIdOfClone(repoPath: string): string {
+  return repoIdFromRemote(execFileSync('git', ['-C', repoPath, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim())
+}
+
+// Each running repo as GitHub names it, read afresh so a repo added while the watcher runs is included.
+export function watchedRepos(repos: RepoConfig[], log: (message: string) => void): Watched[] {
+  const seen = new Set<string>()
+  return repos.flatMap(({ path: repoPath, base }) => {
+    let repo: string
+    try {
+      repo = repoIdOfClone(repoPath)
+    } catch (error) {
+      log(`repo checks: cannot read the origin of ${repoPath}: ${(error as Error).message.split('\n')[0]}`)
+      return []
+    }
+    if (seen.has(repo.toLowerCase())) return []
+    seen.add(repo.toLowerCase())
+    return [{ repo, base }]
+  })
+}
+
+// The size and modified time of a file, or a fixed mark when it is not there.
+function fileMark(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  return stat ? `${stat.size}:${stat.mtimeMs}` : 'none'
+}
+
 // The real world for the sender: the factory's store and log, the watched repos and the network.
-export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log']): SyncEffects {
+export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource): SyncEffects {
   const events = path.join(home, 'events.jsonl')
+  const watched = () => watchedRepos(repos, log)
   return {
     store,
-    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused]]),
+    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json'))]),
     repos: () =>
       repos.map((repo) => {
-        const id = repoIdFromRemote(execFileSync('git', ['-C', repo.path, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim())
+        const id = repoIdOfClone(repo.path)
         const claim = store.claimFor(id)
         return {
           claim,
@@ -198,9 +293,16 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
       }).catch((error: Error) => {
         throw new Error(`no answer (${(error.cause as NodeJS.ErrnoException | undefined)?.code ?? error.name})`)
       })
-      await response.body?.cancel()
-      return response.status
+      if (response.status !== 200) {
+        await response.body?.cancel()
+        return { status: response.status, reply: null }
+      }
+      const reply = await response.json().catch(() => null)
+      return { status: response.status, reply }
     },
+    onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list), answers: onboarding.onboarder.answers() },
+    received: (requests) => onboarding?.onboarder.receive(requests),
+    delivered: (ids) => onboarding?.onboarder.delivered(ids),
     now: () => new Date(),
     sleep,
     log,
