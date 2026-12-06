@@ -234,3 +234,16 @@ test('a renamed repo is read under the name GitHub gives it', async () => {
   assert.equal(reading.state, 'read')
   assert.equal(reading.state === 'read' && reading.facts.repo, 'o/n')
 })
+
+test('directories named CLAUDE.md, AGENTS.md, or factory/DEMO.md are rejected', async () => {
+  const w = healthy({
+    [`/repos/o/n/contents/CLAUDE.md?ref=${SHA}`]: { status: 200, body: [{ name: 'notes.md', type: 'file' }] },
+    [`/repos/o/n/contents/AGENTS.md?ref=${SHA}`]: { status: 200, body: [{ name: 'notes.md', type: 'file' }] },
+    [`/repos/o/n/contents/factory/DEMO.md?ref=${SHA}`]: { status: 200, body: [{ name: 'run.sh', type: 'file' }] },
+  })
+  const reading = await readRepo('o/n', null, false, w.deps)
+  assert.equal(reading.state, 'read')
+  if (reading.state !== 'read') return
+  assert.deepEqual(reading.facts.agentFiles, [])
+  assert.equal(reading.facts.hasDemo, false)
+})

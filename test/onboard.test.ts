@@ -249,3 +249,14 @@ test('a repo name with a dot part is answered cannot_open without calling GitHub
   assert.deepEqual(onboarder.answers().map((answer) => answer.outcome), ['cannot_open', 'cannot_open'])
   assert.deepEqual(w.calls, [])
 })
+
+test('an already-watched repo is checked on its configured base even when develop is absent on GitHub', async () => {
+  const w = world()
+  w.origins.set(w.existing, 'O/N')
+  const onboarder = createOnboarder(w.effects)
+  onboarder.receive([req(ID1, 'o/n', true)])
+  await onboarder.idle()
+  assert.equal(onboarder.answers()[0].outcome, 'added')
+  assert.equal(onboarder.answers()[0].base, 'develop')
+  assert.equal(w.effects.store.get('O/N')?.base, 'develop')
+})

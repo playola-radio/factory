@@ -288,3 +288,17 @@ test('the store creates the folder it writes into', () => {
   fileResultStore(file).attest('o/n')
   assert.equal(fileResultStore(file).greptile('o/n'), true)
 })
+
+test('a Greptile attestation made while a check is in flight is not overwritten with a failure', async () => {
+  const w = world()
+  w.state.greptile = false
+  const inner = w.effects.github.fetch
+  w.effects.github.fetch = (async (url, init) => {
+    const response = await inner(url, init)
+    if (String(url).includes('/search/')) w.effects.store.attest('o/n')
+    return response
+  }) as typeof fetch
+  await checkOnce(w.effects)
+  const greptile = w.effects.store.get('o/n')!.checks.find((c) => c.requirementId === 'greptile')!
+  assert.equal(greptile.status, 'pass')
+})

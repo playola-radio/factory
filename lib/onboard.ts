@@ -65,8 +65,8 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
     write(entries)
   }
 
-  const watching = (repo: string): boolean =>
-    effects.running.some((running) => {
+  const watched = (repo: string): RepoConfig | undefined =>
+    effects.running.find((running) => {
       try {
         return effects.repoIdOf(running.path).toLowerCase() === repo.toLowerCase()
       } catch {
@@ -86,7 +86,7 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
 
   const handle = async ({ id, repo, greptileInstalled }: OnboardRequest): Promise<void> => {
     if (repo.split('/').some((part) => part === '.' || part === '..')) return record(cannotOpen(id))
-    const reading = await readRepo(repo, null, effects.store.greptile(repo) || greptileInstalled, effects.github)
+    const reading = await readRepo(repo, watched(repo)?.base ?? null, effects.store.greptile(repo) || greptileInstalled, effects.github)
     if (reading.state !== 'read') return record(cannotOpen(id))
     const { facts } = reading
     const { checks, fixPrompt } = evaluate(facts, effects.bot, 'add')
@@ -95,7 +95,7 @@ export function createOnboarder(effects: OnboardEffects): Onboarder {
 
     const [owner, name] = facts.repo.split('/')
     const dest = path.join(effects.home, 'repos', owner, name)
-    if (!watching(facts.repo)) {
+    if (!watched(facts.repo)) {
       if (fs.existsSync(dest)) {
         let same = false
         try {

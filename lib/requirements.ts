@@ -71,15 +71,20 @@ function greptileCheck(facts: RepoFacts, context: Context): Check {
 }
 
 function qaSection(text: string): string | null {
-  let fenced = false
+  let fence: { char: string; len: number } | null = null
   let kept: string[] | null = null
   for (const line of text.split('\n')) {
-    if (/^ *(```|~~~)/.test(line)) {
-      fenced = !fenced
+    const open = !fence && line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    const close = fence && line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
+    if (open && (open[1][0] === '~' || !open[2].includes('`'))) {
+      fence = { char: open[1][0], len: open[1].length }
       if (kept) kept.push(line)
-    } else if (!fenced && kept === null && /^##[ \t]+QA\b/.test(line)) {
+    } else if (close && close[1][0] === fence.char && close[1].length >= fence.len) {
+      fence = null
+      if (kept) kept.push(line)
+    } else if (!fence && kept === null && /^##[ \t]+QA\b/.test(line)) {
       kept = []
-    } else if (!fenced && kept !== null && /^#{1,2}[ \t]/.test(line)) {
+    } else if (!fence && kept !== null && /^#{1,2}[ \t]/.test(line)) {
       break
     } else if (kept) {
       kept.push(line)

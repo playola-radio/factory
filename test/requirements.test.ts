@@ -152,3 +152,10 @@ test('a ## QA heading inside a fenced block is ignored, while a real ## QA secti
   const exampleThenReal = `${exampleOnly}\n## QA\n\nRun tests, lint, and record proof.\n`
   assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text: exampleThenReal }] }).status, 'pass')
 })
+
+test('a shorter inner fence does not close a longer outer fence around an example ## QA heading', () => {
+  const nestedBackticks = '# Repo\n\n````markdown\n```bash\n```\n## QA\n\ntests, lint, proof\n````\n'
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text: nestedBackticks }] }).detail, 'CLAUDE.md on main has no “## QA” section.')
+  const nestedTildes = '# Repo\n\n~~~markdown\n```bash\n## QA\n\ntests, lint, proof\n```\n~~~\n\n## QA\n\nRun tests, lint, and record proof.\n'
+  assert.equal(check('qa_section', { agentFiles: [{ name: 'CLAUDE.md', text: nestedTildes }] }).status, 'pass')
+})

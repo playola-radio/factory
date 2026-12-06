@@ -81,9 +81,17 @@ export async function readRepo(repo: string, base: string | null, greptileKnown:
   const sha = await commitSha(fullName, branch, token, deps)
   if (typeof sha !== 'string') return sha
 
+  const isDir = (text: string): boolean => {
+    if (!text.trimStart().startsWith('[')) return false
+    try {
+      return Array.isArray(JSON.parse(text))
+    } catch {
+      return false
+    }
+  }
   const read = async (file: string) => {
     const answer = await request(`/repos/${fullName}/contents/${file}?ref=${sha}`, RAW, [404], token, deps)
-    return answer.status === 404 ? null : answer.text
+    return answer.status === 404 || isDir(answer.text) ? null : answer.text
   }
   const agentFiles: RepoFacts['agentFiles'] = []
   for (const name of ['CLAUDE.md', 'AGENTS.md'] as const) {

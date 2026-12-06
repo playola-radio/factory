@@ -79,7 +79,8 @@ function apply(repo: string, base: string, reading: Reading, effects: CheckEffec
   if (reading.state === 'missing') {
     store.put(repo, { base, sha: '', checkedAt, checks: [lostAccessCheck(repo, bot)], fixPrompt: null })
   } else if (reading.state === 'read') {
-    const { checks, fixPrompt } = evaluate(reading.facts, bot, 'watched')
+    const greptile = reading.facts.greptile || store.greptile(repo)
+    const { checks, fixPrompt } = evaluate({ ...reading.facts, greptile }, bot, 'watched')
     store.put(repo, { base, sha: reading.facts.sha, checkedAt, checks, fixPrompt })
     if (reading.facts.greptile) store.attest(repo)
   } else {
