@@ -28,7 +28,10 @@ The design folder `{{design_dir}}` ({{design_files}}, and its `screenshots/` if 
   Change the code only when the question shows you a real problem, and then say so.
 - **The owner replied to something you said earlier.** If they gave a reason or told you to do it anyway, do it.
   If they asked a further question, answer it.
-- **A failing check.** Find out why with `gh` and fix the cause.
+- **A failing check.** Find out why, then fix the cause.
+  - A GitHub Actions check: read its log with `gh run view --log-failed` (or `--log`).
+  - A CircleCI check (`ci/circleci: …`): `gh` gives you only the status and a `target_url`; the log is read from CircleCI's API with the `$CIRCLE_TOKEN` in your environment (the project slug is `gh/<owner>/<repo>`). From the failing status's `target_url` take the `workflow/<workflow-id>`, list that workflow's jobs with `curl -s -H "Circle-Token: $CIRCLE_TOKEN" https://circleci.com/api/v2/workflow/<workflow-id>/job` to find the failed job's `job_number`, then read `curl -s -H "Circle-Token: $CIRCLE_TOKEN" https://circleci.com/api/v1.1/project/gh/<owner>/<repo>/<job_number>` and fetch each failed step's `output_url`.
+  - If the log shows a real code, lint, test, or config error, fix it. If instead it shows a transient infrastructure failure unrelated to this PR's diff — an image or registry pull timeout, a network error, a runner eviction — do not treat it as a code bug or a blocker: rerun the workflow with `curl -s -X POST -H "Circle-Token: $CIRCLE_TOKEN" -H "Content-Type: application/json" -d '{"from_failed": true}' https://circleci.com/api/v2/workflow/<workflow-id>/rerun`, wait for it to finish, and report it blocked only if the rerun reproduces the same failure.
 - Add nothing the items and the plan section do not call for.
 
 **Then, if you changed any file:**
