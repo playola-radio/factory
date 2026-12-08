@@ -1,11 +1,13 @@
 # Auto-merge low-risk pull requests — design
 
 Date: 2026-12-01 (amended 2026-12-06)
-Status: approved and ready for implementation. Amended 2026-12-06 after Greptile's review of PR #36, an
-owner decision on the central-vs-repo risk boundary, and an adversarial `outside-voice --tier heavy`
-consult; the rollout-window decision was settled by the owner on 2026-12-07 (options 1 + 3, see
-"Per-repo rollout and risk paths"). Next: implement the 11 "Correctness constraints" + glob hardening
-with tests, re-request Greptile, then the follow-up `riskFactors` PRs.
+Status: implemented on PR #36, pending Greptile re-review. Amended 2026-12-06 after Greptile's review of
+PR #36, an owner decision on the central-vs-repo risk boundary, and an adversarial
+`outside-voice --tier heavy` consult; the rollout-window decision was settled by the owner on 2026-12-07
+(options 1 + 3, see "Per-repo rollout and risk paths"). All 11 "Correctness constraints" + the glob
+hardening and the universal built-in set are implemented with a regression test each (full suite green);
+the structural side of constraints 5/9 is the owner-approved required-status-checks rollout (step 3).
+Remaining: Greptile re-review, then the follow-up `riskFactors` PRs (step 5, to land with #36).
 
 ## Amendment log
 
