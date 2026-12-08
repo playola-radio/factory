@@ -88,6 +88,12 @@ for (const [what, config] of [
   ['a risk factor with empty paths', { riskFactors: [{ name: 'x', paths: [] }] }],
   ['a risk factor with an empty path string', { riskFactors: [{ name: 'x', paths: [''] }] }],
   ['a risk factor whose note is not a string', { riskFactors: [{ name: 'x', paths: ['a'], note: 5 }] }],
+  ['a risk factor with an unknown key', { riskFactors: [{ name: 'x', paths: ['a'], path: 'b' }] }],
+  ['a risk factor with a whitespace-only name', { riskFactors: [{ name: '  ', paths: ['a'] }] }],
+  ['a risk factor with a whitespace-only path', { riskFactors: [{ name: 'x', paths: ['   '] }] }],
+  ['a risk factor path using brace alternation the matcher ignores', { riskFactors: [{ name: 'x', paths: ['src/**/*.{ts,js}'] }] }],
+  ['a risk factor path using a character class the matcher ignores', { riskFactors: [{ name: 'x', paths: ['src/[a-z]*.ts'] }] }],
+  ['a risk factor path with a leading slash', { riskFactors: [{ name: 'x', paths: ['/src/**'] }] }],
 ] as const) {
   test(`${what} is refused`, () => {
     assert.throws(() => read(config), /factory\/config\.json:/)
