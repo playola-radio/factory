@@ -1,6 +1,45 @@
 import type { RepoConfig, RiskFactor } from './repoConfig.ts'
 
-export const BUILTIN_MIGRATION_FACTOR: RiskFactor = { name: 'database migration', paths: ['**/migrations/**'] }
+export const BUILTIN_MIGRATION_FACTOR: RiskFactor = {
+  name: 'database migration',
+  paths: ['**/migrations/**', '**/alembic/versions/**'],
+  note: 'A database migration; the owner reviews these.',
+}
+
+// Changes to how code is built, tested, or shipped are high-risk in any repo. Globs are deliberately broad (basename
+// patterns carry a leading **/ so they match in subdirectories, and Dockerfile variants are caught by *Dockerfile*),
+// fail-safe toward over-matching a config file rather than missing a deploy path.
+export const BUILTIN_CI_DEPLOY_FACTOR: RiskFactor = {
+  name: 'CI or deploy configuration',
+  paths: [
+    '**/.github/**',
+    '**/.circleci/**',
+    '**/*Dockerfile*',
+    '**/docker-compose.yml',
+    '**/docker-compose.yaml',
+    '**/compose.yml',
+    '**/compose.yaml',
+    '**/render.yaml',
+    '**/render.yml',
+    '**/fly.toml',
+    '**/fly.*.toml',
+    '**/Procfile',
+    '**/*.plist',
+    '**/auto-update.sh',
+    '**/app.json',
+  ],
+  note: 'Changes how code is built, tested, or deployed.',
+}
+
+// The factory's own control config: a PR that weakens the approver, autoMerge, or riskFactors must never auto-merge,
+// or a PR could loosen the gate judging it. Narrow to the file itself — not factory/**, which markDesignBuilt churns.
+export const BUILTIN_FACTORY_CONFIG_FACTOR: RiskFactor = {
+  name: 'factory control config',
+  paths: ['**/factory/config.json'],
+  note: "Changes the factory's own merge gate (approver, auto-merge, risk factors).",
+}
+
+export const BUILTIN_RISK_FACTORS: RiskFactor[] = [BUILTIN_MIGRATION_FACTOR, BUILTIN_CI_DEPLOY_FACTOR, BUILTIN_FACTORY_CONFIG_FACTOR]
 
 function globToRegExp(glob: string): RegExp {
   let re = ''
@@ -19,7 +58,9 @@ function globToRegExp(glob: string): RegExp {
     } else if (c === '?') re += '[^/]'
     else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   }
-  return new RegExp(`^${re}$`)
+  // The `s` flag makes `.` (and so `*`/`**`) match a newline too: `git diff -z` keeps literal newlines in a filename,
+  // and without it a risky path like "migrations/a\nb.sql" would slip past `**/migrations/**` as low-risk.
+  return new RegExp(`^${re}$`, 's')
 }
 
 export function globMatches(filePath: string, glob: string): boolean {
@@ -27,7 +68,7 @@ export function globMatches(filePath: string, glob: string): boolean {
 }
 
 export function effectiveRiskFactors(config: RepoConfig): RiskFactor[] {
-  return [BUILTIN_MIGRATION_FACTOR, ...config.riskFactors]
+  return [...BUILTIN_RISK_FACTORS, ...config.riskFactors]
 }
 
 export function riskFactorsTripped(paths: string[], factors: RiskFactor[]): RiskFactor[] {

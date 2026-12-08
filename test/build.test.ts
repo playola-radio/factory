@@ -17,7 +17,7 @@ import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
 import { DEFAULT_ACTOR } from '../lib/settings.ts'
 import type { GithubActor } from '../lib/settings.ts'
-import { BUILTIN_MIGRATION_FACTOR } from '../lib/risk.ts'
+import { BUILTIN_MIGRATION_FACTOR, BUILTIN_RISK_FACTORS } from '../lib/risk.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -341,7 +341,7 @@ test('autoMergeEnabled and riskFactors come from config', () => {
   const factor = { name: 'billing', paths: ['billing/**'] }
   const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: false, riskFactors: [factor] }, OTHER_BOT)
   assert.equal(workshop.autoMergeEnabled(), false)
-  assert.deepEqual(workshop.riskFactors(), [BUILTIN_MIGRATION_FACTOR, factor])
+  assert.deepEqual(workshop.riskFactors(), [...BUILTIN_RISK_FACTORS, factor])
   assert.equal(realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: true }, OTHER_BOT).autoMergeEnabled(), true)
 })
 
