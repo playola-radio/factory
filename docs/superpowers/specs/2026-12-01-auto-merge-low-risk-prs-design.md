@@ -1,10 +1,11 @@
 # Auto-merge low-risk pull requests — design
 
 Date: 2026-12-01 (amended 2026-12-06)
-Status: approved; amended 2026-12-06 after Greptile's review of PR #36, an owner decision on the
-central-vs-repo risk boundary, and an adversarial `outside-voice --tier heavy` consult. **Blocked on
-one owner decision** (the rollout window, see "Per-repo rollout and risk paths") before the code fixes
-in "Correctness constraints" begin.
+Status: approved and ready for implementation. Amended 2026-12-06 after Greptile's review of PR #36, an
+owner decision on the central-vs-repo risk boundary, and an adversarial `outside-voice --tier heavy`
+consult; the rollout-window decision was settled by the owner on 2026-12-07 (options 1 + 3, see
+"Per-repo rollout and risk paths"). Next: implement the 11 "Correctness constraints" + glob hardening
+with tests, re-request Greptile, then the follow-up `riskFactors` PRs.
 
 ## Amendment log
 
@@ -415,7 +416,7 @@ auto-merge (wait for the owner). An un-paged history is never read as "owner abs
 every repo is eligible to auto-merge low-risk PRs, running on the universal built-ins alone
 (migrations + CI/deploy + `factory/config.json`) until its own `riskFactors` land.
 
-**The rollout window the consult sharpened — needs an owner decision.** Because `readRepoConfig`
+**The rollout window the consult sharpened — owner decision made 2026-12-07.** Because `readRepoConfig`
 rejects unknown keys, a repo **cannot** land `riskFactors` in its `factory/config.json` until *this*
 PR's parser ships. So the order is forced: ship #36 first, then land the per-repo configs — there is
 necessarily a window in which production-deploying repos (marge-web via `deploy-production.yml`;
@@ -425,15 +426,17 @@ repo-specific guards. Two further wrinkles: (a) `RepoConfig` is read once per de
 `riskFactors` on a base branch does **not** stop an in-flight build — it keeps using the old config;
 and (b) every newly onboarded repo starts at `autoMerge: true` with zero repo-specific factors. The
 score ≥ 4, checks, no-conflict, owner-not-engaged, and `factory/config.json` gates still apply in the
-window, but the owner should choose how to handle it. Options (my recommendation is 1 + 3):
-  1. **Land the prod repos' `riskFactors` PRs in the same sitting**, immediately after #36, so the
-     window is minutes, not days.
-  2. **Temporarily ship `autoMerge: false` for marge-web and marge-bot** in this rollout and flip them
-     on once their factors land. (The owner chose "keep default true"; this is a per-repo opt-*out*
-     during the window, not a change to the default — offered because the window now looks unavoidable.)
-  3. **Turn on required status checks** on each production default branch — this is also what closes
-     constraints 5 and 9 structurally, and costs nothing. No org default branch has branch protection
-     today, so the factory gate is currently the *only* safety.
+window.
+
+**Decision (owner, 2026-12-07): options 1 + 3.** `autoMerge` default stays `true` (no per-repo opt-out;
+option 2 declined).
+  1. **Land the prod repos' `riskFactors` PRs in the same sitting** as #36 (immediately after it
+     merges, since the parser must exist first), so the exposed window is minutes, not days. This is
+     the priority follow-up work.
+  3. **Turn on required status checks** on each production default branch (marge-web `main`, marge-bot
+     `main`) as part of the rollout — this also closes constraints 5 and 9 structurally and costs
+     nothing. No org default branch has branch protection today, so the factory gate is currently the
+     *only* safety.
 
 The table below is **starting points**, confirmed with the owner in each repo's follow-up PR, not part
 of this PR. Entries already covered by the universal built-ins (migrations, `.github/**`/`.circleci/**`,
