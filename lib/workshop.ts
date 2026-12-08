@@ -265,7 +265,13 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       return { added: sum(0), deleted: sum(1) }
     },
     commitMessages: (worktree, base) => git(worktree, 'log', '--format=%B%x00', `origin/${base}..HEAD`).split('\0').map((message) => message.trim()).filter(Boolean),
-    changedPaths: (worktree, base) => git(worktree, 'diff', '--name-only', `origin/${base}...HEAD`).split('\n').filter(Boolean),
+    // `-z` emits NUL-separated, unquoted paths (so a non-ASCII name still matches a glob); `--no-renames` lists both
+    // sides of a rename (so moving a file out of a risk area is still seen). Uses execFileSync directly, not the `git`
+    // helper, whose `.trim()` would corrupt a path with leading whitespace.
+    changedPaths: (worktree, base) =>
+      execFileSync('git', ['-C', worktree, 'diff', '--name-only', '-z', '--no-renames', `origin/${base}...HEAD`], { encoding: 'utf8' })
+        .split('\0')
+        .filter(Boolean),
     autoMergeEnabled: () => config.autoMerge,
     riskFactors: () => effectiveRiskFactors(config),
     uncommittedFiles: (worktree) => git(worktree, 'status', '--porcelain').split('\n').filter(Boolean),

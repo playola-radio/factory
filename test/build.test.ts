@@ -17,7 +17,7 @@ import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
 import { DEFAULT_ACTOR } from '../lib/settings.ts'
 import type { GithubActor } from '../lib/settings.ts'
-import { BUILTIN_MIGRATION_FACTOR, BUILTIN_RISK_FACTORS } from '../lib/risk.ts'
+import { BUILTIN_MIGRATION_FACTOR, BUILTIN_RISK_FACTORS, riskFactorsTripped } from '../lib/risk.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -335,6 +335,38 @@ test('changedPaths lists only the PR own changes against origin/<base>', () => {
   git('branch', '-qD', 'develop')
   const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
   assert.deepEqual(workshop.changedPaths(clone, 'develop').sort(), ['b.txt', 'db/migrations/001.sql'])
+})
+
+test('changedPaths returns a non-ASCII filename unquoted, so a risk glob still matches it', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  git('checkout', '-qb', 'feature')
+  fs.mkdirSync(path.join(clone, 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'migrations', 'é.sql'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'migration with accent')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const paths = workshop.changedPaths(clone, 'develop')
+  assert.deepEqual(paths, ['migrations/é.sql'])
+  assert.equal(riskFactorsTripped(paths, workshop.riskFactors()).length, 1)
+})
+
+test('changedPaths lists a rename by both source and destination, so moving a file out of a risk area is seen', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  fs.mkdirSync(path.join(clone, 'db', 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'db', 'migrations', '001.sql'), 'a\nb\nc\nd\n')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'add migration')
+  git('push', '-q', 'origin', 'develop')
+  git('checkout', '-qb', 'feature')
+  git('mv', path.join('db', 'migrations', '001.sql'), path.join('db', '001.sql'))
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'move migration out')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const paths = workshop.changedPaths(clone, 'develop')
+  assert.ok(paths.includes('db/migrations/001.sql'), `expected the source path, got ${JSON.stringify(paths)}`)
+  assert.equal(riskFactorsTripped(paths, workshop.riskFactors()).length, 1)
 })
 
 test('autoMergeEnabled and riskFactors come from config', () => {
