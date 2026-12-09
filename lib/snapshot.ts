@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { ownerBlocker } from './implement.ts'
 import { designStatuses } from './readiness.ts'
 import type { Claim, FactoryEvent, PrReport } from './store.ts'
 
@@ -83,8 +84,11 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const stage = stageAfter(latest?.type)
   const lastEventAt = run.at(-1)?.at ?? claim.startedAt
   const quietFor = now.getTime() - Date.parse(lastEventAt)
+  const blocker = repo.exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
   const [status, reason]: [Build['status'], string] =
-    repo.exitCode !== null
+    blocker
+      ? ['needs_you', `Needs you — answer in factory/ready/${claim.design}/Answers.md on ${claim.base}: ${blocker}`]
+      : repo.exitCode !== null
       ? ['stopped', `factory build exited ${repo.exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']

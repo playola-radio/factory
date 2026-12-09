@@ -98,6 +98,14 @@ test('a repo the watcher paused is stopped, with the exit code and the first pro
   assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; paused, will retry automatically. Check failed: npm test'])
 })
 
+test('an owner blocker on a paused repo needs you, with the Answers.md path first; other exits stay stopped', () => {
+  const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
+  const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
+  const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
+  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — answer in factory/ready/${CLAIM.design}/Answers.md on ${CLAIM.base}: the voice model file`])
+  assert.equal(snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds[0].status, 'stopped')
+})
+
 test('a review fix that failed stays at the reviewers stage', () => {
   const events = [event('review round', '2026-11-21T18:30:00.000Z', 1), event('pr needs attention', '2026-11-21T18:31:00.000Z', 1)]
   assert.equal(snapshot([watched({ exitCode: 1 })], events, NOW).builds[0].currentStage, 3)

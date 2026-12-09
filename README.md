@@ -101,6 +101,15 @@ listed in its scratch folder. Every PR the factory opens then shows one of four 
 
 A review round posts an outcome again only when the recorded evidence changed.
 
+## When a build needs you
+
+When the implementer needs something only you can supply (a file that exists only on your laptop, a value, a decision, an out-of-band setting), it finishes the rest and reports a blocker starting with `needs owner:`.
+The factory stops retrying that PR, and the report server shows the build as `needs_you` with what is needed.
+
+To answer, commit `factory/ready/<design>/Answers.md` to the base branch.
+The next retry (within about 30 minutes) picks it up, shows it to the implementer, and a new answer grants a fresh run of attempts.
+Never put a secret in `Answers.md`: set secrets out of band, then commit a short confirmation.
+
 ## Demo environment
 
 Where a repo calls for UX evidence, a PR records its "Done when" items against the safe demo environment the repo

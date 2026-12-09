@@ -174,6 +174,7 @@ The first that applies:
 | Status | When |
 |---|---|
 | `done` | The design finished in the last 24 hours. |
+| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:`); the reason names the `Answers.md` to commit. |
 | `stopped` | The watcher paused the repo because its build exited non-zero. |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more. |
@@ -224,7 +225,8 @@ ones are absent until the PR gets that far.
 |---|---|
 | `state` | `implemented` or `needs attention`. |
 | `number` | The PR's place in the design's plan. |
-| `attempts` | How many times implementing it was tried. |
+| `attempts` | How many times implementing it was tried. A new owner answer starts the count again. |
+| `answersHash` | Optional. SHA-256 of the `Answers.md` the implementer saw on its last attempt; `null` when there was none. |
 | `branch`, `commits` | Its branch, and the first line of each commit message. |
 | `problems` | Strings saying why it needs attention; empty when implemented. |
 | `implementation` | The implementer's answer: `status` (`done` or `blocked`), `summary`, `checks` (`command`, `passed`), `blockers`. |
