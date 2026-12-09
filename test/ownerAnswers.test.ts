@@ -184,6 +184,22 @@ test('a commit that fails leaves Answers.md as it was, reports nothing, and keep
   assert.match(logs.join('\n'), /Could not commit the owner's answer/)
 })
 
+test('multiple answers for the same build in one receive are all committed before un-pausing', () => {
+  const { answerer, worktree, remote, clone, paused } = setup()
+  const second: OwnerAnswer = { ...ANSWER, id: '7a2e3d9f-1c8b-4d66-8e2f-3b0c4a5d6e7f', text: 'And the bucket is us-east-1', sentAt: '2026-12-03T16:42:00.000Z' }
+  answerer.receive([ANSWER, second])
+  const results = answerer.results()
+  assert.equal(results.length, 2)
+  assert.equal(results[0].id, ID)
+  assert.equal(results[0].outcome, 'committed')
+  assert.equal(results[1].id, second.id)
+  assert.equal(results[1].outcome, 'committed')
+  assert.equal(remoteLog(remote, '%H'), results[1].commitSha)
+  const content = fs.readFileSync(path.join(worktree, ANSWERS), 'utf8')
+  assert.match(content, new RegExp(`marge-answer: ${ID}[\\s\\S]*marge-answer: ${second.id}`))
+  assert.equal(paused.has(clone), false)
+})
+
 test("the report server's token is kept from the watched repo's git hooks", () => {
   const { answerer, worktree } = setup()
   const hook = path.join(git(worktree, 'rev-parse', '--git-path', 'hooks'), 'pre-commit')

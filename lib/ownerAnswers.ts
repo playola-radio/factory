@@ -100,7 +100,7 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
     return { sha, committedAt }
   }
 
-  const handle = (answer: OwnerAnswer): AnswerResult | null => {
+  const handle = (answer: OwnerAnswer, unpause: Set<string>): AnswerResult | null => {
     const waiting = waitingFor(answer)
     if (waiting === 'busy') {
       effects.log(`The owner's answer ${answer.id} waits: the watcher is retrying its build, so it is taken on a later send.`)
@@ -112,7 +112,7 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
     try {
       const { sha, committedAt } = commit(report.worktree, answer)
       effects.push(report.worktree, repoId, report.branch)
-      effects.paused.delete(repo.path)
+      unpause.add(repo.path)
       effects.log(`Committed the owner's answer ${answer.id} on ${report.branch} and pushed it; ${repo.path} builds again on the next poll.`)
       return { id: answer.id, outcome: 'committed', branch: report.branch, commitSha: sha, committedAt: new Date(committedAt).toISOString() }
     } finally {
@@ -122,15 +122,20 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
 
   return {
     receive(answers) {
-      for (const answer of answers) {
-        if (pending.has(answer.id)) continue
-        try {
-          const result = handle(answer)
-          if (result) pending.set(answer.id, result)
-        } catch (error) {
-          // Reported as nothing: the report server sends the answer again while it is new, so it is retried.
-          effects.log(`Could not commit the owner's answer ${answer.id}: ${(error as Error).message.split('\n')[0]}`)
+      const unpause = new Set<string>()
+      try {
+        for (const answer of answers) {
+          if (pending.has(answer.id)) continue
+          try {
+            const result = handle(answer, unpause)
+            if (result) pending.set(answer.id, result)
+          } catch (error) {
+            // Reported as nothing: the report server sends the answer again while it is new, so it is retried.
+            effects.log(`Could not commit the owner's answer ${answer.id}: ${(error as Error).message.split('\n')[0]}`)
+          }
         }
+      } finally {
+        for (const repoPath of unpause) effects.paused.delete(repoPath)
       }
     },
     results: () => [...pending.values()],
