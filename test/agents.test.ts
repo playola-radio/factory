@@ -259,6 +259,16 @@ test('the factory Claude settings keep the destructive-command guard and leave o
   ])
 })
 
+test('the factory Claude settings raise only the Bash timeout ceiling, so a long step (a UX-evidence re-record) can ask for the time it needs', () => {
+  const settings = JSON.parse(fs.readFileSync(FACTORY_CLAUDE_SETTINGS, 'utf8'))
+  // The ceiling is lifted so a command that asks for a long timeout — `make ux-evidence`, which brings up a
+  // Docker + Playwright stack and runs ~20 min — is not killed at the ~10-min default mid-record, which left
+  // evidence stale and parked the build. The default is left untouched, so a command that asks for nothing still
+  // fails fast on a genuine hang.
+  assert.equal(settings.env.BASH_MAX_TIMEOUT_MS, '1800000')
+  assert.equal(settings.env.BASH_DEFAULT_TIMEOUT_MS, undefined)
+})
+
 test('every prompt sent is saved next to its trace, and a repeated step keeps the earlier prompt', async (t) => {
   const { call } = fakeClaude(t)
 
