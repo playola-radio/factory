@@ -4,6 +4,7 @@ import path from 'node:path'
 import { ownerBlocker } from './implement.ts'
 import { designStatuses } from './readiness.ts'
 import type { Claim, FactoryEvent, PrReport } from './store.ts'
+import { DESIGN } from './syncRules.ts'
 
 // What the report server shows, built from the factory's own state. The contract is docs/reporting.md.
 
@@ -34,6 +35,8 @@ export interface Build {
   reason: string
   pr: { position: number; total: number; number: number | null; url: string | null }
   lastEventAt: string
+  // Set only while the build is parked on a blocker the owner can answer from the report server.
+  ownerBlocker?: { design: string; pr: number }
 }
 
 export const CATALOG = {
@@ -87,7 +90,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const blocker = repo.exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
   const [status, reason]: [Build['status'], string] =
     blocker
-      ? ['needs_you', `Needs you — once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done: ${blocker}`]
+      ? ['needs_you', `Needs you — once it is handled, answer on marge saying what was done (or commit factory/ready/${claim.design}/Answers.md on ${report?.branch}): ${blocker}`]
       : repo.exitCode !== null
       ? ['stopped', `factory build exited ${repo.exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
@@ -105,6 +108,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
     reason: oneLine(reason),
     pr: { position: index + 1, total: claim.prs.length, number: report?.pullRequest?.number ?? null, url: report?.pullRequest?.url ?? null },
     lastEventAt,
+    ...(blocker && DESIGN.test(claim.design) && { ownerBlocker: { design: claim.design, pr: claim.prs[index].number } }),
   }
 }
 
