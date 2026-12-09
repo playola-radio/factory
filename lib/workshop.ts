@@ -7,7 +7,8 @@ import { removeWorktree, scratchDir } from './cleanup.ts'
 import { readDesign } from './design.ts'
 import { reasonsNotBuildable } from './readiness.ts'
 import { evidenceDir, evidenceNote, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
-import type { RepoConfig } from './repoConfig.ts'
+import type { RepoConfig, RiskFactor } from './repoConfig.ts'
+import { effectiveRiskFactors } from './risk.ts'
 import type { GithubActor } from './settings.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
 
@@ -42,13 +43,32 @@ export interface MergedPullRequest extends PullRequest {
 export interface PullRequestState {
   state: 'open' | 'merged' | 'closed'
   head: string
+  // The branch GitHub would merge this PR into. Auto-merge refuses unless it still equals the build's base, so a
+  // retargeted PR (whose diff against the old base looks safe) is never merged against a different base unseen.
+  base: string
+  // The commit at the tip of that base branch on GitHub. Auto-merge refuses unless the base the factory diffed risk
+  // against matches it, so a base rewritten while the PR waits cannot hide a risky file.
+  baseOid: string
   approved: boolean
   conflicts: boolean
+  // False while GitHub still reports mergeable as UNKNOWN (it is computing). Auto-merge waits rather than guess.
+  mergeKnown: boolean
+  // GitHub marks the PR a draft (e.g. the owner converted it to pause it). Auto-merge waits.
+  draft: boolean
   checks: 'pending' | 'passed' | 'failed'
   failedChecks: string[]
   // Null when the repo has no review bot, or its bot has not scored the PR.
   reviewBotScore: number | null
+  // Whether the review bot has a finished, passing check on the exact head commit — i.e. its score is the verdict on
+  // what would merge, not a stale score from an earlier push. Auto-merge requires it; always false with no review bot.
+  reviewBotReviewedHead: boolean
+  // Any human (not just the approver) has a CHANGES_REQUESTED review outstanding. Auto-merge refuses.
+  humanChangesRequested: boolean
   items: ReviewItem[]
+  // Whether the owner has ever commented, reviewed, or spoken in a review thread. Stays true after the thread is
+  // answered or resolved, so it records that a human looked at the PR. Also forced true when the fetched history is
+  // truncated, so an un-paged history is never read as "owner absent".
+  ownerEngaged: boolean
 }
 
 export interface Workshop {
@@ -61,6 +81,13 @@ export interface Workshop {
   head(worktree: string): string
   linesChanged(worktree: string, since: string): { added: number; deleted: number }
   commitMessages(worktree: string, base: string): string[]
+  // Files the branch changes against the base.
+  changedPaths(worktree: string, base: string): string[]
+  // Fetches the base branch from origin (refreshing the local origin/<base> that changedPaths diffs against) and
+  // returns its current tip commit, so the gate can confirm the base it judged risk against is the one GitHub merges.
+  remoteBaseOid(base: string): string
+  autoMergeEnabled(): boolean
+  riskFactors(): RiskFactor[]
   uncommittedFiles(worktree: string): string[]
   // Moves the design to factory/done in one commit; false when it is already there.
   markDesignBuilt(worktree: string, design: string): boolean
@@ -152,11 +179,11 @@ export function retryTransient<T>(run: () => T, opts: { attempts?: number; delay
 }
 
 const STATE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  state headRefOid mergeable
-  reviews(last:100){nodes{id databaseId author{login} state body commit{oid}}}
-  comments(last:100){nodes{id databaseId author{login} body}}
-  reviewThreads(first:100){nodes{id isResolved path line comments(first:50){nodes{id author{login} body}}}}
-  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
+  state headRefOid baseRefName baseRefOid isDraft mergeable
+  reviews(last:100){pageInfo{hasPreviousPage} nodes{id databaseId author{login} state body commit{oid}}}
+  comments(last:100){pageInfo{hasPreviousPage} nodes{id databaseId author{login} body}}
+  reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){pageInfo{hasNextPage} nodes{id author{login} body}}}}
+  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
 }}}`
 
 // A factory-owned checkout of the base branch as GitHub has it, so picking the next design never depends on the owner's checkout.
@@ -257,6 +284,19 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       return { added: sum(0), deleted: sum(1) }
     },
     commitMessages: (worktree, base) => git(worktree, 'log', '--format=%B%x00', `origin/${base}..HEAD`).split('\0').map((message) => message.trim()).filter(Boolean),
+    // `-z` emits NUL-separated, unquoted paths (so a non-ASCII name still matches a glob); `--no-renames` lists both
+    // sides of a rename (so moving a file out of a risk area is still seen). Uses execFileSync directly, not the `git`
+    // helper, whose `.trim()` would corrupt a path with leading whitespace.
+    changedPaths: (worktree, base) =>
+      execFileSync('git', ['-C', worktree, 'diff', '--name-only', '-z', '--no-renames', `origin/${base}...HEAD`], { encoding: 'utf8' })
+        .split('\0')
+        .filter(Boolean),
+    remoteBaseOid: (base) => {
+      retryTransient(() => git(repo, 'fetch', 'origin', base))
+      return git(repo, 'rev-parse', `origin/${base}`)
+    },
+    autoMergeEnabled: () => config.autoMerge,
+    riskFactors: () => effectiveRiskFactors(config),
     uncommittedFiles: (worktree) => git(worktree, 'status', '--porcelain').split('\n').filter(Boolean),
     markDesignBuilt(worktree, design) {
       if (!fs.existsSync(path.join(worktree, 'factory', 'ready', design))) return false
@@ -331,18 +371,33 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     pullRequestState(number) {
       const [owner, name] = repoId.split('/')
       const pr = JSON.parse(ghRead('api', 'graphql', '-f', `query=${STATE_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`)).data.repository.pullRequest
-      const checks: { name?: string; context?: string; status?: string; conclusion?: string; state?: string }[] = pr.commits.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? []
-      const pending = checks.some((check) => (check.status ?? 'COMPLETED') !== 'COMPLETED' || ['PENDING', 'EXPECTED'].includes(check.state ?? ''))
+      const contexts = pr.commits.nodes[0].commit.statusCheckRollup?.contexts
+      const checks: { name?: string; context?: string; status?: string; conclusion?: string; state?: string }[] = contexts?.nodes ?? []
+      const checkName = (check: (typeof checks)[number]) => check.name ?? check.context ?? 'a check'
+      const checkPending = (check: (typeof checks)[number]) => (check.status ?? 'COMPLETED') !== 'COMPLETED' || ['PENDING', 'EXPECTED'].includes(check.state ?? '')
+      // Allowlist, not denylist: only an explicitly-successful conclusion passes, so an unhandled or missing conclusion
+      // on a finished check counts as a failure rather than slipping through as "passed".
+      const checkPasses = (check: (typeof checks)[number]) => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion ?? check.state ?? '')
+      // A truncated contexts page means we cannot confirm every check passed; treat it as still pending (fail-safe).
+      const checksTruncated = contexts?.pageInfo?.hasNextPage ?? false
+      const pending = checksTruncated || checks.some(checkPending)
       const failedChecks = checks
-        .filter((check) => ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'ERROR', 'STARTUP_FAILURE', 'STALE'].includes(check.conclusion ?? check.state ?? ''))
-        .map((check) => check.name ?? check.context ?? 'a check')
+        .filter((check) => !checkPending(check) && !checkPasses(check))
+        .map(checkName)
         .filter((check) => !config.reviewBot?.isItsCheck(check))
       const login = (node: { author: { login: string } | null }) => node.author?.login ?? ''
       // GitHub logins are case-insensitive.
       const byApprover = (node: Parameters<typeof login>[0]) => login(node).toLowerCase() === config.approver.toLowerCase()
       const verdict = pr.reviews.nodes.filter((review: any) => byApprover(review) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)).at(-1)
       const bot = config.reviewBot
-      const botComment = bot && pr.comments.nodes.filter((comment: any) => login(comment) === bot.login).at(-1)
+      const isBot = (node: Parameters<typeof login>[0]) => !!bot && login(node).toLowerCase() === bot.login.toLowerCase()
+      const botComment = bot && pr.comments.nodes.filter((comment: any) => isBot(comment)).at(-1)
+      // The bot's score is only trustworthy if the bot's own check actually reviewed the head commit (the
+      // statusCheckRollup is the head commit's), proving the score is the verdict on what would merge, not a stale one.
+      // A SKIPPED check is not a completed review, so only SUCCESS/NEUTRAL count — not the full pass-allowlist.
+      const reviewBotReviewedHead = !!bot && checks.some((check) => bot.isItsCheck(checkName(check)) && ['SUCCESS', 'NEUTRAL'].includes(check.conclusion ?? ''))
+      // Any human (not the bot) with changes requested holds the PR, even a non-approver or the owner's second account.
+      const humanChangesRequested = pr.reviews.nodes.some((review: any) => review.state === 'CHANGES_REQUESTED' && !isBot(review))
       const threads: ReviewItem[] = pr.reviewThreads.nodes
         .filter((thread: any) => !thread.isResolved && login(thread.comments.nodes.at(-1)).toLowerCase() !== actor.login.toLowerCase())
         .map((thread: any) => ({
@@ -356,15 +411,31 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const comments: ReviewItem[] = [...pr.comments.nodes, ...pr.reviews.nodes]
         .filter((comment: any) => byApprover(comment) && comment.body.trim() !== '')
         .map((comment: any) => ({ id: comment.id, kind: 'comment', latest: comment.id, fromOwner: true, text: comment.body }))
+      // If any of these histories is truncated, an early owner action could be off-page; treat an un-paged history as
+      // possible owner engagement rather than read it as "owner absent".
+      const truncated =
+        (pr.reviews.pageInfo?.hasPreviousPage ?? false) ||
+        (pr.comments.pageInfo?.hasPreviousPage ?? false) ||
+        (pr.reviewThreads.pageInfo?.hasNextPage ?? false) ||
+        pr.reviewThreads.nodes.some((thread: any) => thread.comments.pageInfo?.hasNextPage ?? false)
+      const ownerEngaged =
+        truncated || verdict !== undefined || comments.length > 0 || pr.reviewThreads.nodes.some((thread: any) => thread.comments.nodes.some((comment: any) => byApprover(comment)))
       return {
         state: pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : 'open',
         head: pr.headRefOid,
+        base: pr.baseRefName,
+        baseOid: pr.baseRefOid,
         approved: verdict?.state === 'APPROVED' && verdict.commit?.oid === pr.headRefOid,
         conflicts: pr.mergeable === 'CONFLICTING',
+        mergeKnown: pr.mergeable !== 'UNKNOWN',
+        draft: !!pr.isDraft,
         checks: pending ? 'pending' : failedChecks.length > 0 ? 'failed' : 'passed',
         failedChecks,
         reviewBotScore: bot && botComment ? bot.score(botComment.body) : null,
+        reviewBotReviewedHead,
+        humanChangesRequested,
         items: [...threads, ...comments],
+        ownerEngaged,
       }
     },
     answerReview: (worktree, prompt, step) => writer('review-fix', worktree, prompt, step) as Promise<ReviewWave>,

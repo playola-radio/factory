@@ -14,9 +14,10 @@ import { recordApprovedPlan } from '../lib/readiness.ts'
 import { buildDesign, buildNextPr, DEMO_OFF, pullRequestTitle } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
 import { REVIEW_BOTS } from '../lib/repoConfig.ts'
-import type { RepoConfig } from '../lib/repoConfig.ts'
+import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
 import { DEFAULT_ACTOR } from '../lib/settings.ts'
 import type { GithubActor } from '../lib/settings.ts'
+import { BUILTIN_MIGRATION_FACTOR, BUILTIN_RISK_FACTORS, riskFactorsTripped } from '../lib/risk.ts'
 import { realWorkshop } from '../lib/workshop.ts'
 import type { BreakFinding, ExcessFinding, MergedPullRequest, PullRequestState, ReviewItem, Workshop } from '../lib/workshop.ts'
 import { diskStore } from '../lib/store.ts'
@@ -187,7 +188,7 @@ test('the repository is identified the same way from either kind of address', ()
   assert.equal(repoIdFromRemote('https://github.com/owner/app'), 'owner/app')
 })
 
-const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, skills: [] }
+const DEFAULT_CONFIG: RepoConfig = { approver: 'briankeane', reviewBot: REVIEW_BOTS.greptile, skills: [], autoMerge: false, riskFactors: [] }
 
 function workshopWithGitHubResponse(response: object, config = DEFAULT_CONFIG, actor = DEFAULT_ACTOR) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'))
@@ -292,6 +293,152 @@ test("the repo's approver's threads, comments and reviews are the owner's, and n
     ['review by someone', true],
     ['review by SomeOne', true],
   ])
+})
+
+const engagedThread = (comments: [string, string][], isResolved = false) => ({
+  id: 'T', isResolved, path: 'a.ts', line: 1, comments: { nodes: comments.map(([login, body], index) => ({ id: `c${index}`, ...by(login), body })) },
+})
+
+test('the owner has engaged once they commented, reviewed, or spoke in any thread, however it ended up', { concurrency: false }, () => {
+  const engaged = (overrides: Record<string, unknown>) => stateOf(overrides).ownerEngaged
+  assert.equal(engaged({ comments: { nodes: [{ id: 'c', ...by('briankeane'), body: 'rename it' }] } }), true)
+  assert.equal(engaged({ reviews: { nodes: [{ id: 'r', ...by('briankeane'), state: 'CHANGES_REQUESTED', body: '', commit: { oid: 'abc' } }] } }), true)
+  assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?']], true)] } }), true)
+  assert.equal(engaged({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?'], ['marge-watson', 'because']])] } }), true)
+  assert.deepEqual(stateOf({ reviewThreads: { nodes: [engagedThread([['briankeane', 'why?'], ['marge-watson', 'because']])] } }).items, [])
+})
+
+test('the owner has not engaged when only the bot and the author have spoken', { concurrency: false }, () => {
+  assert.equal(stateOf({
+    comments: { nodes: [{ id: 'c', ...by('greptile-apps'), body: 'Confidence Score: 5/5' }, { id: 'd', ...by('marge-watson'), body: 'done' }] },
+    reviewThreads: { nodes: [engagedThread([['greptile-apps', 'nit'], ['marge-watson', 'fixed']], true)] },
+  }).ownerEngaged, false)
+  assert.equal(stateOf({}).ownerEngaged, false)
+})
+
+test('a truncated review history is treated as possible owner engagement (constraint 4)', { concurrency: false }, () => {
+  assert.equal(stateOf({ reviews: { pageInfo: { hasPreviousPage: true }, nodes: [] } }).ownerEngaged, true)
+  assert.equal(stateOf({ comments: { pageInfo: { hasPreviousPage: true }, nodes: [] } }).ownerEngaged, true)
+  assert.equal(stateOf({ reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [] } }).ownerEngaged, true)
+  assert.equal(stateOf({ reviewThreads: { nodes: [{ id: 'T', isResolved: true, path: 'a', line: 1, comments: { pageInfo: { hasNextPage: true }, nodes: [{ id: 'c', ...by('greptile-apps'), body: 'nit' }] } }] } }).ownerEngaged, true)
+})
+
+test('the PR base, base commit, and draft flag are reported', { concurrency: false }, () => {
+  assert.equal(stateOf({ baseRefName: 'develop' }).base, 'develop')
+  assert.equal(stateOf({ baseRefOid: 'deadbeef' }).baseOid, 'deadbeef')
+  assert.equal(stateOf({ isDraft: true }).draft, true)
+  assert.equal(stateOf({}).draft, false)
+})
+
+test('mergeability is unknown until GitHub has computed it (constraint 10)', { concurrency: false }, () => {
+  assert.equal(stateOf({ mergeable: 'UNKNOWN' }).mergeKnown, false)
+  assert.equal(stateOf({ mergeable: 'MERGEABLE' }).mergeKnown, true)
+})
+
+test('a change-request from any human is reported, but not one from the bot (constraint 11)', { concurrency: false }, () => {
+  const changes = (login: string) => ({ reviews: { nodes: [{ id: 'r', ...by(login), state: 'CHANGES_REQUESTED', body: '', commit: { oid: 'abc' } }] } })
+  assert.equal(stateOf(changes('someone')).humanChangesRequested, true)
+  assert.equal(stateOf(changes('briankeane')).humanChangesRequested, true)
+  assert.equal(stateOf(changes('greptile-apps')).humanChangesRequested, false)
+  assert.equal(stateOf({}).humanChangesRequested, false)
+})
+
+test("reviewBotReviewedHead is true only when the bot's own check has finished and passed on the head (constraints 3, 8)", { concurrency: false }, () => {
+  const greptileCheck = (conclusion: string | null, status = 'COMPLETED') => ({
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ name: 'Greptile Review', status, conclusion }] } } } }] },
+  })
+  assert.equal(stateOf(greptileCheck('SUCCESS')).reviewBotReviewedHead, true)
+  assert.equal(stateOf(greptileCheck('NEUTRAL')).reviewBotReviewedHead, true)
+  assert.equal(stateOf(greptileCheck('FAILURE')).reviewBotReviewedHead, false)
+  assert.equal(stateOf(greptileCheck('SKIPPED')).reviewBotReviewedHead, false) // a skipped check is not a completed review
+  assert.equal(stateOf(greptileCheck(null, 'IN_PROGRESS')).reviewBotReviewedHead, false)
+  assert.equal(stateOf({}).reviewBotReviewedHead, false) // no bot check present
+  assert.equal(stateOf(greptileCheck('SUCCESS'), NO_BOT).reviewBotReviewedHead, false) // repo has no bot
+})
+
+test('a completed check with no conclusion counts as failed, not passed (constraint 8 allowlist)', { concurrency: false }, () => {
+  const { checks, failedChecks } = stateOf({
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ name: 'mystery', status: 'COMPLETED', conclusion: null }] } } } }] },
+  })
+  assert.equal(checks, 'failed')
+  assert.deepEqual(failedChecks, ['mystery'])
+})
+
+test('changedPaths lists only the PR own changes against origin/<base>', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  git('checkout', '-qb', 'feature')
+  fs.mkdirSync(path.join(clone, 'db', 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'db', 'migrations', '001.sql'), 'x')
+  fs.writeFileSync(path.join(clone, 'b.txt'), 'b')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'change')
+  // The base moves on after the branch was cut, and only origin has the new commit
+  git('checkout', '-q', 'develop')
+  fs.writeFileSync(path.join(clone, 'base-only.txt'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'base moves on')
+  git('push', '-q', 'origin', 'develop')
+  git('checkout', '-q', 'feature')
+  git('branch', '-qD', 'develop')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  assert.deepEqual(workshop.changedPaths(clone, 'develop').sort(), ['b.txt', 'db/migrations/001.sql'])
+})
+
+test('remoteBaseOid fetches the base branch and returns its current tip on origin', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args], { encoding: 'utf8' })
+  // The base moves on at origin after the local checkout last saw it.
+  git('checkout', '-q', 'develop')
+  fs.writeFileSync(path.join(clone, 'base-moved.txt'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'base moves on')
+  const newTip = git('rev-parse', 'HEAD').trim()
+  git('push', '-q', 'origin', 'develop')
+  // Make the local origin/develop ref stale so only a fetch can see the new tip.
+  git('update-ref', 'refs/remotes/origin/develop', 'HEAD~1')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  assert.equal(workshop.remoteBaseOid('develop'), newTip)
+})
+
+test('changedPaths returns a non-ASCII filename unquoted, so a risk glob still matches it', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  git('checkout', '-qb', 'feature')
+  fs.mkdirSync(path.join(clone, 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'migrations', 'é.sql'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'migration with accent')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const paths = workshop.changedPaths(clone, 'develop')
+  assert.deepEqual(paths, ['migrations/é.sql'])
+  assert.equal(riskFactorsTripped(paths, workshop.riskFactors()).length, 1)
+})
+
+test('changedPaths lists a rename by both source and destination, so moving a file out of a risk area is seen', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args])
+  fs.mkdirSync(path.join(clone, 'db', 'migrations'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'db', 'migrations', '001.sql'), 'a\nb\nc\nd\n')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'add migration')
+  git('push', '-q', 'origin', 'develop')
+  git('checkout', '-qb', 'feature')
+  git('mv', path.join('db', 'migrations', '001.sql'), path.join('db', '001.sql'))
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'move migration out')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  const paths = workshop.changedPaths(clone, 'develop')
+  assert.ok(paths.includes('db/migrations/001.sql'), `expected the source path, got ${JSON.stringify(paths)}`)
+  assert.equal(riskFactorsTripped(paths, workshop.riskFactors()).length, 1)
+})
+
+test('autoMergeEnabled and riskFactors come from config', () => {
+  const factor = { name: 'billing', paths: ['billing/**'] }
+  const workshop = realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: false, riskFactors: [factor] }, OTHER_BOT)
+  assert.equal(workshop.autoMergeEnabled(), false)
+  assert.deepEqual(workshop.riskFactors(), [...BUILTIN_RISK_FACTORS, factor])
+  assert.equal(realWorkshop('/tmp/repo', 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', { ...DEFAULT_CONFIG, autoMerge: true }, OTHER_BOT).autoMergeEnabled(), true)
 })
 
 const GREPTILE_FAILED = {
@@ -450,7 +597,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null> } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[] } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -502,6 +649,10 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       return wave
     },
     head: () => head,
+    changedPaths: () => options.changedPaths ?? [],
+    remoteBaseOid: () => 'base-sha',
+    autoMergeEnabled: () => options.autoMerge ?? false,
+    riskFactors: () => options.riskFactors ?? [BUILTIN_MIGRATION_FACTOR],
     linesChanged: () => options.lines ?? { added: 5, deleted: 5 },
     commitMessages: () => options.commits ?? ['add the thing'],
     uncommittedFiles: () => options.uncommitted ?? [],
@@ -524,7 +675,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       if (options.publish) return options.publish(worktree, number, changesScreens)
       return evidence.shift() ?? null
     },
-    pullRequestState: () => ({ state: 'open', head, approved: false, conflicts: false, checks: 'passed', failedChecks: [], reviewBotScore: null, items: [], ...(github.length > 1 ? github.shift() : github[0]) }),
+    pullRequestState: () => ({ state: 'open', head, base: started.claim.base, baseOid: 'base-sha', approved: false, conflicts: false, mergeKnown: true, draft: false, checks: 'passed', failedChecks: [], reviewBotScore: null, reviewBotReviewedHead: true, humanChangesRequested: false, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
     answerReview: async (_worktree, prompt) => {
       reviewPrompts.push(prompt)
       const action = options.answerAction ?? 'fixed'
@@ -976,7 +1127,7 @@ test("a bot's finding is fixed, pushed, answered in its thread, resolved, and re
   const { repo, report, did, replies, reviewPrompts } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 0 }, { approved: true }] })
   assert.match(reviewPrompts[0], /\*\*R1\*\* \[bot\] `App.swift:9`\n  > greptile-apps: this breaks a repo rule/)
   assert.deepEqual(replies, [{ id: 'T1', body: 'reply to R1', resolved: true }])
-  assert.deepEqual(did, { pushed: 1, reReviews: 1, merged: 1, mergedHeads: ['fix-1'], waits: 0, evidencePosts: 1, changesScreens: [true], discarded: { worktree: repo, branch: 'factory/001-first/pr-1', base: 'feature/x' } })
+  assert.deepEqual(did, { pushed: 1, reReviews: 1, merged: 1, mergedHeads: ['fix-1'], waits: 1, evidencePosts: 1, changesScreens: [true], discarded: { worktree: repo, branch: 'factory/001-first/pr-1', base: 'feature/x' } })
   assert.equal(reviewState(report), 'merged')
 })
 
@@ -1009,6 +1160,96 @@ test("the owner's comment on the PR is answered once", async () => {
   const { replies, reviewPrompts } = await buildPr({ github: [{ items: [OWNER_COMMENT] }, { items: [OWNER_COMMENT] }, { state: 'closed' }] })
   assert.equal(reviewPrompts.length, 1)
   assert.equal(replies.length, 1)
+})
+
+const LOW_RISK = { autoMerge: true, changedPaths: ['src/x.ts'] }
+const SCORED = { approved: false, checks: 'passed' as const, items: [], ownerEngaged: false }
+
+test('a low-risk PR with a bot score of 4 auto-merges without the owner', async () => {
+  const { did, events } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 4 }] })
+  assert.equal(did.merged, 1)
+  assert.notEqual(did.discarded, null)
+  assert.equal(events().at(-1), 'pr merged')
+})
+
+test('a score of 3 does not auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 3 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a risky PR does not auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, changedPaths: ['app/migrations/001.ts'], github: [{ ...SCORED, reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('auto-merge off waits for the owner', async () => {
+  const { did } = await buildPr({ autoMerge: false, changedPaths: ['src/x.ts'], github: [{ ...SCORED, reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('an engaged owner is not overridden', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, ownerEngaged: true }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('no review bot cannot auto-merge', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: null }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a failing non-bot check blocks auto-merge after the bot rounds are spent', async () => {
+  const failed = { head: 'abc', checks: 'failed' as const, failedChecks: ['CI'], reviewBotScore: 5, items: [] }
+  const { did } = await buildPr({ ...LOW_RISK, github: [failed, failed, failed, failed, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+})
+
+test('an unanswered bot thread after the rounds are spent blocks auto-merge (constraint 6)', async () => {
+  const open = { items: [BOT_THREAD], reviewBotScore: 5, checks: 'passed' as const, approved: false, ownerEngaged: false }
+  const { did } = await buildPr({ ...LOW_RISK, github: [open, open, open, open, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a PR whose GitHub base no longer matches the build base does not auto-merge (constraint 9)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, base: 'main' }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a PR whose GitHub base commit differs from the fetched remote base does not auto-merge (constraint 9)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, baseOid: 'a-rewritten-base-sha' }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a draft PR does not auto-merge (constraint 10)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, draft: true }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+})
+
+test('a PR whose mergeability is still unknown does not auto-merge (constraint 10)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, mergeKnown: false }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+})
+
+test('a human change-request blocks auto-merge even from a non-approver (constraint 11)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, humanChangesRequested: true }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+})
+
+test('a score from a commit the bot has not reviewed does not auto-merge (constraints 3, 8)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, reviewBotReviewedHead: false }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+})
+
+test('a head that differs from the remote head being merged does not auto-merge (constraint 3)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, head: 'a-different-remote-head' }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
 })
 
 test('after three rounds bots are no longer answered, but the owner still is', async () => {

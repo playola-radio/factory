@@ -2,6 +2,7 @@ import { ensureDiskSpace } from './build.ts'
 import type { World } from './build.ts'
 import { readDesign } from './design.ts'
 import { designValues, renderPrompt } from './prompts.ts'
+import { riskFactorsTripped } from './risk.ts'
 import type { Claim, PrReport, ReviewReport } from './store.ts'
 import type { PlannedPr } from './types.ts'
 import { branchProblems } from './workshop.ts'
@@ -85,6 +86,29 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const handledHeads = review.rounds.filter((round) => round.blockers.length === 0 && round.checks.every((check) => check.passed)).map((round) => round.head)
     const failedChecks = botsToo && !handledHeads.includes(github.head) ? github.failedChecks : []
     if (items.length === 0 && failedChecks.length === 0 && !conflicts) {
+      // Nothing left to address. With auto-merge on, a PR the review bot rates well, whose checks pass, that the owner
+      // has not engaged with, and that touches no risk factor is merged without waiting for the owner.
+      if (
+        workshop.autoMergeEnabled() &&
+        unanswered.length === 0 && // constraint 6: no comment from anyone left unanswered (items hides bot ones after MAX_BOT_ROUNDS)
+        github.reviewBotScore !== null &&
+        github.reviewBotScore >= RE_REVIEW_BELOW &&
+        github.reviewBotReviewedHead && // constraints 3, 8: the score is the bot's verdict on the head being merged, not a stale one
+        github.checks === 'passed' &&
+        !github.conflicts &&
+        github.mergeKnown && // constraint 10: mergeability is settled, not UNKNOWN
+        !github.draft && // constraint 10
+        github.base === claim.base && // constraint 9: not retargeted to a different base on GitHub
+        !github.ownerEngaged &&
+        !github.humanChangesRequested && // constraint 11: no human has requested changes
+        workshop.head(worktree) === github.head && // constraint 3: the risk verdict is about the commit that will merge
+        workshop.remoteBaseOid(claim.base) === github.baseOid && // constraint 9: refresh origin/<base> and confirm it is the commit GitHub will merge into
+        riskFactorsTripped(workshop.changedPaths(worktree, claim.base), workshop.riskFactors()).length === 0
+      ) {
+        workshop.merge(number, github.head)
+        workshop.discardWorktree(worktree, branch, claim.base)
+        return end('merged')
+      }
       if (!toldOwner) record('pr waiting on owner')
       toldOwner = true
       await workshop.wait()
@@ -120,5 +144,8 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     if (pushed && github.reviewBotScore !== null && github.reviewBotScore < RE_REVIEW_BELOW) workshop.requestReview(number)
     review = { ...review, answered: [...review.answered, ...items.filter((item) => item.kind === 'comment').map((item) => item.id)] }
     record('review round', save())
+    // After pushing a fix, give GitHub a tick before the next poll so checks (and any re-review) can register —
+    // otherwise `checks === 'passed'` could be read in the instant before CI reports on the new commit (constraint 5).
+    if (pushed) await workshop.wait()
   }
 }
