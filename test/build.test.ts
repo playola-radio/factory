@@ -1175,6 +1175,12 @@ test("a bot's finding is fixed, pushed, answered in its thread, resolved, and re
   assert.equal(reviewState(report), 'merged')
 })
 
+test("the base's answers reach the review-fix prompt", async () => {
+  const { reviewPrompts } = await buildPr({ answers: 'use port 9000', github: [{ items: [BOT_THREAD] }, { approved: true }] })
+  assert.match(reviewPrompts[0], /Answers from the owner/)
+  assert.match(reviewPrompts[0], /use port 9000/)
+})
+
 test('a review round is marked as started before the bot works on it, and its outcome keeps the saved report', async () => {
   const { events, eventLines, world } = await buildPr({ github: [{}, { items: [BOT_THREAD] }, { approved: true }] })
   assert.deepEqual(events().slice(-4), ['pr waiting on owner', 'review started', 'review round', 'pr merged'])
@@ -1702,6 +1708,7 @@ test('a nearly full disk does not stop an approved PR from merging and answering
     reply: () => {},
     discardWorktree: () => {},
     evidenceStamp: () => 'same',
+    ownerAnswers: () => null,
   } as unknown as Workshop
   const report = { state: 'implemented', number: 1, attempts: 1, branch: 'factory/001-first/pr-1', worktree: repo, commits: [], problems: [], implementation: DONE, pullRequest: { number: 7, url: 'https://example/7' } } as PrReport
   const result = await watchPr(started.claim.prs[0], started.claim, report, world, workshop)

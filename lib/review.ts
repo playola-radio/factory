@@ -1,7 +1,7 @@
 import { ensureDiskSpace } from './build.ts'
 import type { World } from './build.ts'
 import { readDesign } from './design.ts'
-import { designValues, renderPrompt } from './prompts.ts'
+import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
 import { riskFactorsTripped } from './risk.ts'
 import type { Claim, PrReport, ReviewReport } from './store.ts'
 import type { PlannedPr } from './types.ts'
@@ -37,6 +37,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
       worktree,
       renderPrompt('review-fix', {
         ...designValues(readDesign(worktree, claim.design.slice(0, 3))),
+        owner_answers: ownerAnswersValue(workshop.ownerAnswers(claim.design)),
         pr_number: String(pr.number),
         pr_title: pr.title,
         pr_url: url,

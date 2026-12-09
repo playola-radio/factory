@@ -18,3 +18,7 @@ export function designValues(design: Design): Record<string, string> {
     design_files: design.files.map((file) => `\`${file}\``).join(', '),
   }
 }
+
+export function ownerAnswersValue(answers: string | null): string {
+  return answers === null ? '' : `**Answers from the owner** (they win over the design and the plan, and settle blockers earlier runs reported):\n\n${answers.trim()}\n`
+}

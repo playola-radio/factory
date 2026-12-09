@@ -6,7 +6,7 @@ import type { World } from './build.ts'
 import { readDesign } from './design.ts'
 import { runGate } from './gate.ts'
 import { watchPr } from './review.ts'
-import { designValues, renderPrompt } from './prompts.ts'
+import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
 import { readApprovedPlan } from './readiness.ts'
 import type { Claim, Implementation, PrReport, PullRequest } from './store.ts'
 import type { PlannedPr } from './types.ts'
@@ -120,7 +120,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   world.store.record({ ...event, at: world.now(), type: 'pr started' })
   // Read from the base view, like the check above, so a worktree whose merge of the base failed cannot hide a new answer.
   const answers = workshop.ownerAnswers(claim.design)
-  const values = { ...designValues(readDesign(worktree, number)), owner_answers: answers === null ? '' : `**Answers from the owner** (they win over the design and the plan, and settle blockers earlier runs reported):\n\n${answers.trim()}\n`, pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
+  const values = { ...designValues(readDesign(worktree, number)), owner_answers: ownerAnswersValue(answers), pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
   const prompt = previous && merge
     ? renderPrompt('finish', {
         ...values,
