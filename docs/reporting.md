@@ -1,7 +1,7 @@
 # Reporting to a report server
 
 `factory watch` tells a report server what it is building: it pushes to one endpoint and needs only the answer `204` or
-`200`; a `200` body carries marge's add requests (see "Repo requirements"), and nothing else is read back. This file is
+`200`; a `200` body carries marge's add requests (see "Repo requirements") and owner answers (see "Owner answers"), and nothing else is read back. This file is
 the whole contract, so a server can be built from it alone. Playola's report server is marge. The sender is `lib/sync.ts` and the state it sends is built in `lib/snapshot.ts`; where this file
 and that code disagree, the code is right.
 
@@ -58,7 +58,7 @@ keeps refusing one event gets nothing after it.
   move its place in the log (`$FACTORY_HOME/sync.json`) and delete the reports it sent (`$FACTORY_HOME/artifacts/`). It can
   send the same event again, so the server must ignore ids it has.
 - One push carries at most 500 events, 50 artifacts and 4 MiB of the events, artifacts and the repo parts
-  (`catalog.requirements`, `snapshot.repos` and `onboardResults`) together (a first event is sent whatever its size). When more is waiting, the next push goes on the next 5-second
+  (`catalog.requirements`, `snapshot.repos`, `onboardResults` and `answerResults`) together (a first event is sent whatever its size). When more is waiting, the next push goes on the next 5-second
   check.
 - If the event log is shorter than the saved place, the log was replaced and is sent again from its start.
 - A log line that is not a JSON object, or breaks an event rule below, is logged and skipped for good.
@@ -175,7 +175,7 @@ The first that applies:
 | Status | When |
 |---|---|
 | `done` | The design finished in the last 24 hours. |
-| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason says to answer on marge (or commit `Answers.md` on the PR's branch), and the build carries `ownerBlocker`. |
+| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason says to answer on marge (or commit `Answers.md` on the PR's branch, in its worktree on the factory's machine), and the build carries `ownerBlocker`. |
 | `stopped` | The watcher paused the repo because its build exited non-zero. |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more. |
@@ -276,7 +276,9 @@ A build parked on an owner blocker carries `ownerBlocker` (see "Snapshot"). The 
 old. The factory logs and ignores an answer it does not understand. `lib/ownerAnswers.ts` is how an answer is handled.
 
 The factory takes an answer only when that run's repo is paused with exit code 2, its claim is for that `design`, the
-first PR not merged is `pr` and needs attention with an owner blocker, its worktree is there and no build is running.
+first PR not merged is `pr` and needs attention with an owner blocker and its worktree is there. While a build is
+running for the repo (the watcher has un-paused it, or a build holds its lock) the answer is reported as nothing and
+taken when it is sent again, since that build may stop on the same blocker.
 It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (never the base branch):
 
 ```
@@ -290,7 +292,8 @@ It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (
 commits only that file (author: the person who answered; committer: the factory's GitHub account), pushes the branch
 (even before its pull request is open) and un-pauses the repo, so the watcher retries it on its next poll. An answer
 whose marker is already in the file is not appended again; the branch is still pushed. A failed commit or push is
-logged and reported as nothing, so the answer is retried when it is sent again.
+logged and reported as nothing (a failed commit also puts `Answers.md` back as it was), so the answer is retried when it
+is sent again.
 
 - **`answerResults`**: at most 20 per push, unique `id`s, each one of
   `{ "id", "outcome": "committed", "branch", "commitSha", "committedAt" }` (`branch` 1–200 characters, `commitSha` 40

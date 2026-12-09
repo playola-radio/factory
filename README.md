@@ -110,7 +110,7 @@ The factory stops retrying that PR, and the report server shows the build as `ne
 To answer, type it into the answer box on the build's page on marge.
 The factory picks it up on its next sync (within about a minute while `factory watch` runs), adds it as a dated section to `factory/ready/<design>/Answers.md` on that PR's own branch, commits only that file (authored by you), pushes the branch and retries the build on its next poll.
 Marge then shows the commit, or that the build was no longer waiting; an answer the factory has not picked up within 15 minutes can be sent again.
-You can also commit `Answers.md` on the PR's branch (`factory/<design>/pr-<n>`) yourself: any change counts as a new answer.
+You can also commit `Answers.md` on the PR's branch (`factory/<design>/pr-<n>`) yourself, in that PR's worktree on the factory's machine (`factory build` prints where): any change counts as a new answer. The factory does not fetch the PR's branch, so a commit made anywhere else is not seen.
 Never answer on the base branch: the factory never pushes there, and once a PR's branch has an answer, `Answers.md` on the base is not read for that PR. The answer reaches the base when the PR merges.
 The implementer, the review gate and the review fixer all read it, and it wins over the design and the plan.
 A new answer is shown to the implementer and grants a fresh run of attempts.

@@ -148,9 +148,11 @@ const schema = (name: string) => path.join(import.meta.dirname, '..', 'schemas',
 
 const POLL_MS = 2 * 60 * 1000
 
-// Pushes a branch as the factory's GitHub account, whatever credentials the clone itself was set up with.
+// Pushes a branch as the factory's GitHub account, whatever credentials the clone itself was set up with. The report
+// server's token is left out, so the repo's pre-push hook never sees it.
 export function pushBranch(worktree: string, repoId: string, branch: string, actor: GithubActor, timeoutMs?: number): void {
-  execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], { cwd: worktree, encoding: 'utf8', env: { ...process.env, GH_TOKEN: actorToken(actor) }, timeout: timeoutMs })
+  const { FACTORY_REPORT_TOKEN: _, ...env } = process.env
+  execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], { cwd: worktree, encoding: 'utf8', env: { ...env, GH_TOKEN: actorToken(actor) }, timeout: timeoutMs })
 }
 
 function actorToken({ login }: GithubActor): string {

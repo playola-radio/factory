@@ -96,6 +96,7 @@ test('the same answer sent again is not appended twice, and the branch is still 
   answerer.receive([ANSWER])
   const first = answerer.results()[0]
   answerer.delivered([ID])
+  assert.deepEqual(answerer.results(), [])
   git(remote, 'update-ref', '-d', `refs/heads/${BRANCH}`)
   paused.set(clone, { code: 2, at: 0 })
   answerer.receive([ANSWER])
@@ -105,30 +106,22 @@ test('the same answer sent again is not appended twice, and the branch is still 
 })
 
 test('an answer already waiting to be sent is not handled again', () => {
-  const { answerer, paused, clone } = setup()
+  const { answerer, paused, clone, remote } = setup()
   answerer.receive([ANSWER])
+  git(remote, 'update-ref', '-d', `refs/heads/${BRANCH}`)
   paused.set(clone, { code: 2, at: 0 })
   answerer.receive([ANSWER])
   assert.equal(answerer.results().length, 1)
-  assert.equal(answerer.results()[0].outcome, 'committed')
-})
-
-test('delivered results are no longer sent', () => {
-  const { answerer } = setup()
-  answerer.receive([ANSWER])
-  answerer.delivered([ID])
-  assert.deepEqual(answerer.results(), [])
+  assert.equal(git(remote, 'branch', '--list', BRANCH), '')
 })
 
 const NOT_WAITING = { id: ID, outcome: 'not_waiting', branch: null, commitSha: null, committedAt: null }
 
 for (const [name, change] of [
-  ['the repo is not paused', ({ paused }) => paused.clear()],
   ['the repo is paused for another reason', ({ paused, clone }) => paused.set(clone, { code: 1, at: 0 })],
   ['the answer is for another PR', ({ answer }) => (answer.pr = 1)],
   ['the answer is for another design', ({ answer }) => (answer.design = '002-other')],
   ['the answer is for another run', ({ answer }) => (answer.runId = '11111111-2222-4333-8444-555555555555')],
-  ['a build is running', ({ worktreesDir }) => fs.writeFileSync(path.join(worktreesDir, 'build.pid'), '999999')],
   ['the PR is not waiting on an owner blocker', ({ store, blocked }) => store.savePrReport('owner/app', { ...blocked, implementation: { ...blocked.implementation, blockers: ['no simulator'] } })],
   ['the worktree is gone', ({ worktree }) => fs.rmSync(worktree, { recursive: true })],
 ] as [string, (world: ReturnType<typeof setup> & { answer: OwnerAnswer }) => void][]) {
@@ -143,6 +136,21 @@ for (const [name, change] of [
     if (before) assert.equal(git(world.worktree, 'rev-parse', 'HEAD'), before)
     if (before) assert.equal(fs.existsSync(path.join(world.worktree, ANSWERS)), false)
     assert.deepEqual([...world.paused], pausedBefore)
+  })
+}
+
+for (const [name, change] of [
+  ['the repo is not paused (the watcher is building it)', ({ paused }) => paused.clear()],
+  ['a build holds the lock', ({ worktreesDir }) => fs.writeFileSync(path.join(worktreesDir, 'build.pid'), '999999')],
+] as [string, (world: ReturnType<typeof setup>) => void][]) {
+  test(`an answer reports nothing and changes nothing while ${name}, so a resend tries again`, () => {
+    const world = setup()
+    change(world)
+    const before = git(world.worktree, 'rev-parse', 'HEAD')
+    world.answerer.receive([ANSWER])
+    assert.deepEqual(world.answerer.results(), [])
+    assert.equal(git(world.worktree, 'rev-parse', 'HEAD'), before)
+    assert.equal(fs.existsSync(path.join(world.worktree, ANSWERS)), false)
   })
 }
 
@@ -168,4 +176,33 @@ test('a push that fails is logged, keeps the pause and reports nothing, so a res
   answerer.receive([ANSWER])
   assert.equal(answerer.results()[0].outcome, 'committed')
   assert.equal(remoteLog(remote, '%H'), answerer.results()[0].commitSha)
+})
+
+test('a commit that fails leaves Answers.md as it was, reports nothing, and keeps the pause', () => {
+  const { answerer, worktree, paused, clone, logs } = setup({ answers: 'Earlier answer\n' })
+  const hook = path.join(git(worktree, 'rev-parse', '--git-path', 'hooks'), 'pre-commit')
+  fs.mkdirSync(path.dirname(path.resolve(worktree, hook)), { recursive: true })
+  fs.writeFileSync(path.resolve(worktree, hook), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  answerer.receive([ANSWER])
+  assert.deepEqual(answerer.results(), [])
+  assert.equal(fs.readFileSync(path.join(worktree, ANSWERS), 'utf8'), 'Earlier answer\n')
+  assert.equal(git(worktree, 'status', '--porcelain'), '')
+  assert.equal(paused.get(clone)?.code, 2)
+  assert.match(logs.join('\n'), /Could not commit the owner's answer/)
+})
+
+test("the report server's token is kept from the watched repo's git hooks", () => {
+  const { answerer, worktree } = setup()
+  const hook = path.join(git(worktree, 'rev-parse', '--git-path', 'hooks'), 'pre-commit')
+  const seen = path.join(worktree, '..', 'seen-token')
+  fs.mkdirSync(path.dirname(path.resolve(worktree, hook)), { recursive: true })
+  fs.writeFileSync(path.resolve(worktree, hook), `#!/bin/sh\necho "$FACTORY_REPORT_TOKEN" > '${seen}'\n`, { mode: 0o755 })
+  process.env.FACTORY_REPORT_TOKEN = 'secret-token'
+  try {
+    answerer.receive([ANSWER])
+  } finally {
+    delete process.env.FACTORY_REPORT_TOKEN
+  }
+  assert.equal(answerer.results()[0].outcome, 'committed')
+  assert.equal(fs.readFileSync(seen, 'utf8'), '\n')
 })

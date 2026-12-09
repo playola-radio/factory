@@ -102,8 +102,7 @@ test('an owner blocker on a paused repo needs you, pointing at marge or the PR b
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
   const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
   const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
-  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md on b1): needs owner: the voice model file`])
-  assert.doesNotMatch(needs.reason, new RegExp(`on ${CLAIM.base}\\b`))
+  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for b1): needs owner: the voice model file`])
   assert.deepEqual(needs.ownerBlocker, { design: CLAIM.design, pr: 1 })
   const [stopped] = snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds
   assert.equal(stopped.status, 'stopped')
