@@ -94,9 +94,10 @@ export interface Workshop {
   // Whether the design still sits in factory/ready on the base, so its move to factory/done is still owed. A design
   // whose PRs are all merged but that is still in factory/ready was never moved by a last-PR build and needs the owner.
   designAwaitingDone(design: string): boolean
-  // The owner's answers to earlier blockers (factory/ready/<design>/Answers.md), read from the base view; null when
-  // there are none.
-  ownerAnswers(design: string): string | null
+  // The owner's answers to earlier blockers (Answers.md in the design's folder); null when there are none. Answers sent
+  // from marge are committed on the PR's branch, so the PR's worktree is read first (ready, then done, where the last
+  // PR moves the folder), then the base view.
+  ownerAnswers(design: string, worktree?: string): string | null
   openPullRequest(worktree: string, branch: string, base: string, title: string, body: string): PullRequest
   // The pull request GitHub still shows as merged into `base` from this head branch, or null. Found even after the
   // branch is deleted on merge (GitHub keeps the PR by its head ref), so an already-merged PR is recognised when the
@@ -310,9 +311,10 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     },
     // baseView keeps worktreesDir/base checked out to origin/base, so this reflects whether base still holds the design in ready.
     designAwaitingDone: (design) => fs.existsSync(path.join(worktreesDir, 'base', 'factory', 'ready', design)),
-    ownerAnswers(design) {
-      const file = path.join(worktreesDir, 'base', 'factory', 'ready', design, 'Answers.md')
-      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+    ownerAnswers(design, worktree) {
+      const inWorktree = worktree ? ['ready', 'done'].map((folder) => path.join(worktree, 'factory', folder, design, 'Answers.md')) : []
+      const file = [...inWorktree, path.join(worktreesDir, 'base', 'factory', 'ready', design, 'Answers.md')].find((candidate) => fs.existsSync(candidate))
+      return file ? fs.readFileSync(file, 'utf8') : null
     },
     openPullRequest(worktree, branch, base, title, body) {
       const options = asActor(worktree)

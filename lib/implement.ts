@@ -74,7 +74,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   const waitingOn = previous && ownerBlocker(previous)
   if (previous && waitingOn) {
     // A new answer grants a fresh run; the same answers (or none) leave the build waiting without spending an attempt.
-    if (answersHash(workshop.ownerAnswers(claim.design)) === (previous.answersHash ?? null)) return ownerStop(previous, claim, waitingOn)
+    if (answersHash(workshop.ownerAnswers(claim.design, previous.worktree)) === (previous.answersHash ?? null)) return ownerStop(previous, claim, waitingOn)
     attempts = 0
   }
   if (previous && attempts >= MAX_ATTEMPTS) {
@@ -118,8 +118,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
 
   const event = { repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number }
   world.store.record({ ...event, at: world.now(), type: 'pr started' })
-  // Read from the base view, like the check above, so a worktree whose merge of the base failed cannot hide a new answer.
-  const answers = workshop.ownerAnswers(claim.design)
+  const answers = workshop.ownerAnswers(claim.design, worktree)
   const values = { ...designValues(readDesign(worktree, number)), owner_answers: ownerAnswersValue(answers), pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
   const prompt = previous && merge
     ? renderPrompt('finish', {
@@ -169,7 +168,7 @@ export function answersHash(text: string | null): string | null {
 }
 
 function ownerStop(report: PrReport, claim: Claim, blocker: string): PrBuildReport {
-  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner (${blocker}). Once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done; the next retry picks it up. Its work is in ${report.worktree}.` }
+  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner (${blocker}). Once it is handled, answer on marge saying what was done (or commit factory/ready/${claim.design}/Answers.md on ${report.branch}); the next retry picks it up. Its work is in ${report.worktree}.` }
 }
 
 // A stand-in report for a PR found already merged on GitHub with no local record, so the store treats it as done
