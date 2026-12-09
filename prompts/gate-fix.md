@@ -26,6 +26,7 @@ The design folder `{{design_dir}}` ({{design_files}}, and its `screenshots/` if 
 
 1. Read the repo's `CLAUDE.md` (and `AGENTS.md`) and follow them.
 2. Run every check the plan section and the repo's rules name again (build, the listed test suites plus the full existing suites of any shared code you changed, lint, changelog check, and anything the rules require after a later change, such as re-recording stale evidence, which goes back in `$TMPDIR/evidence/` with its `evidence.json` updated).
+   A `make ux-evidence` case under `qa/ux/` that your edits turned stale must be re-recorded with `make ux-evidence CASE=<id>` until `make ux-evidence-verify` passes — even for a change you believe does not alter the screen. It brings up a Docker + Playwright stack and can take ~20 minutes, so run it in the foreground with an explicit long timeout (up to 1_800_000 ms), never in the background, and point `TMPDIR` at a short path (e.g. `TMPDIR=/tmp/uxe`) because the default scratch path is too long for the tool's IPC socket.
    Fix what fails.
    Never disable a test or pass `--no-verify`.
 3. Commit everything.
