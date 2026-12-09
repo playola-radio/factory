@@ -96,7 +96,7 @@ export interface Workshop {
   designAwaitingDone(design: string): boolean
   // The owner's answers to earlier blockers (factory/ready/<design>/Answers.md), read from `dir` or, by default, the
   // base view; null when there are none.
-  ownerAnswers(design: string, dir?: string): string | null
+  ownerAnswers(design: string): string | null
   openPullRequest(worktree: string, branch: string, base: string, title: string, body: string): PullRequest
   // The pull request GitHub still shows as merged into `base` from this head branch, or null. Found even after the
   // branch is deleted on merge (GitHub keeps the PR by its head ref), so an already-merged PR is recognised when the
@@ -310,8 +310,8 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     },
     // baseView keeps worktreesDir/base checked out to origin/base, so this reflects whether base still holds the design in ready.
     designAwaitingDone: (design) => fs.existsSync(path.join(worktreesDir, 'base', 'factory', 'ready', design)),
-    ownerAnswers(design, dir = path.join(worktreesDir, 'base')) {
-      const file = path.join(dir, 'factory', 'ready', design, 'Answers.md')
+    ownerAnswers(design) {
+      const file = path.join(worktreesDir, 'base', 'factory', 'ready', design, 'Answers.md')
       return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
     },
     openPullRequest(worktree, branch, base, title, body) {

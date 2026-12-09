@@ -597,7 +597,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; worktreeAnswers?: string } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; answers?: string } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -658,7 +658,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     uncommittedFiles: () => options.uncommitted ?? [],
     markDesignBuilt: () => steps.push('design marked built') === 1,
     designAwaitingDone: (design) => fs.existsSync(path.join(repo, 'factory', 'ready', design)),
-    ownerAnswers: (_design, dir) => (dir ? (options.worktreeAnswers ?? null) : null),
+    ownerAnswers: () => options.answers ?? null,
     openPullRequest: (_worktree, branch, base, title, body) => {
       steps.push('opened')
       opened.push({ branch, base, title, body })
@@ -959,8 +959,8 @@ test('a new Answers.md grants a fresh run even after the attempts ran out, and t
   assert.equal(prompts.length, 2)
 })
 
-test('the answers in the worktree reach the first prompt and are hashed onto the report', async () => {
-  const { prompts, world } = await buildPr({ worktreeAnswers: 'use port 9000' })
+test("the base's answers reach the first prompt and are hashed onto the report", async () => {
+  const { prompts, world } = await buildPr({ answers: 'use port 9000' })
   assert.match(prompts[0], /use port 9000/)
   assert.equal(world.store.prReport('owner/app', 1)?.answersHash, answersHash('use port 9000'))
 })
