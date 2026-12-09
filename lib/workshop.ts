@@ -46,6 +46,9 @@ export interface PullRequestState {
   // The branch GitHub would merge this PR into. Auto-merge refuses unless it still equals the build's base, so a
   // retargeted PR (whose diff against the old base looks safe) is never merged against a different base unseen.
   base: string
+  // The commit at the tip of that base branch on GitHub. Auto-merge refuses unless the base the factory diffed risk
+  // against matches it, so a base rewritten while the PR waits cannot hide a risky file.
+  baseOid: string
   approved: boolean
   conflicts: boolean
   // False while GitHub still reports mergeable as UNKNOWN (it is computing). Auto-merge waits rather than guess.
@@ -80,6 +83,9 @@ export interface Workshop {
   commitMessages(worktree: string, base: string): string[]
   // Files the branch changes against the base.
   changedPaths(worktree: string, base: string): string[]
+  // Fetches the base branch from origin (refreshing the local origin/<base> that changedPaths diffs against) and
+  // returns its current tip commit, so the gate can confirm the base it judged risk against is the one GitHub merges.
+  remoteBaseOid(base: string): string
   autoMergeEnabled(): boolean
   riskFactors(): RiskFactor[]
   uncommittedFiles(worktree: string): string[]
@@ -173,7 +179,7 @@ export function retryTransient<T>(run: () => T, opts: { attempts?: number; delay
 }
 
 const STATE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  state headRefOid baseRefName isDraft mergeable
+  state headRefOid baseRefName baseRefOid isDraft mergeable
   reviews(last:100){pageInfo{hasPreviousPage} nodes{id databaseId author{login} state body commit{oid}}}
   comments(last:100){pageInfo{hasPreviousPage} nodes{id databaseId author{login} body}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){pageInfo{hasNextPage} nodes{id author{login} body}}}}
@@ -285,6 +291,10 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       execFileSync('git', ['-C', worktree, 'diff', '--name-only', '-z', '--no-renames', `origin/${base}...HEAD`], { encoding: 'utf8' })
         .split('\0')
         .filter(Boolean),
+    remoteBaseOid: (base) => {
+      retryTransient(() => git(repo, 'fetch', 'origin', base))
+      return git(repo, 'rev-parse', `origin/${base}`)
+    },
     autoMergeEnabled: () => config.autoMerge,
     riskFactors: () => effectiveRiskFactors(config),
     uncommittedFiles: (worktree) => git(worktree, 'status', '--porcelain').split('\n').filter(Boolean),
@@ -382,9 +392,10 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       const bot = config.reviewBot
       const isBot = (node: Parameters<typeof login>[0]) => !!bot && login(node).toLowerCase() === bot.login.toLowerCase()
       const botComment = bot && pr.comments.nodes.filter((comment: any) => isBot(comment)).at(-1)
-      // The bot's score is only trustworthy if the bot's own check has finished and passed on the head commit (the
+      // The bot's score is only trustworthy if the bot's own check actually reviewed the head commit (the
       // statusCheckRollup is the head commit's), proving the score is the verdict on what would merge, not a stale one.
-      const reviewBotReviewedHead = !!bot && checks.some((check) => bot.isItsCheck(checkName(check)) && !checkPending(check) && checkPasses(check))
+      // A SKIPPED check is not a completed review, so only SUCCESS/NEUTRAL count — not the full pass-allowlist.
+      const reviewBotReviewedHead = !!bot && checks.some((check) => bot.isItsCheck(checkName(check)) && ['SUCCESS', 'NEUTRAL'].includes(check.conclusion ?? ''))
       // Any human (not the bot) with changes requested holds the PR, even a non-approver or the owner's second account.
       const humanChangesRequested = pr.reviews.nodes.some((review: any) => review.state === 'CHANGES_REQUESTED' && !isBot(review))
       const threads: ReviewItem[] = pr.reviewThreads.nodes
@@ -413,6 +424,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         state: pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : 'open',
         head: pr.headRefOid,
         base: pr.baseRefName,
+        baseOid: pr.baseRefOid,
         approved: verdict?.state === 'APPROVED' && verdict.commit?.oid === pr.headRefOid,
         conflicts: pr.mergeable === 'CONFLICTING',
         mergeKnown: pr.mergeable !== 'UNKNOWN',

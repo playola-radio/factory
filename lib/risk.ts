@@ -24,7 +24,8 @@ export const BUILTIN_CI_DEPLOY_FACTOR: RiskFactor = {
     '**/fly.toml',
     '**/fly.*.toml',
     '**/Procfile',
-    '**/*.plist',
+    '**/*.plist*',
+    '**/deploy/**',
     '**/auto-update.sh',
     '**/app.json',
   ],
@@ -34,9 +35,11 @@ export const BUILTIN_CI_DEPLOY_FACTOR: RiskFactor = {
 // The factory's own control config: a PR that weakens the approver, autoMerge, or riskFactors must never auto-merge,
 // or a PR could loosen the gate judging it. Narrow to the file itself — not factory/**, which markDesignBuilt churns.
 export const BUILTIN_FACTORY_CONFIG_FACTOR: RiskFactor = {
-  name: 'factory control config',
-  paths: ['**/factory/config.json'],
-  note: "Changes the factory's own merge gate (approver, auto-merge, risk factors).",
+  name: 'factory control plane',
+  // The gate's own config, and the `factory/evidence` executable the build runs — narrow to these, not factory/**,
+  // which markDesignBuilt churns (factory/ready -> factory/done on every final PR).
+  paths: ['**/factory/config.json', '**/factory/evidence', '**/factory/evidence/**'],
+  note: "Changes the factory's own merge gate or the evidence script the build runs.",
 }
 
 export const BUILTIN_RISK_FACTORS: RiskFactor[] = [BUILTIN_MIGRATION_FACTOR, BUILTIN_CI_DEPLOY_FACTOR, BUILTIN_FACTORY_CONFIG_FACTOR]

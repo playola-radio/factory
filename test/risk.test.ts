@@ -39,10 +39,19 @@ test('the universal built-ins cover migrations, CI/deploy config, and the factor
   assert.equal(riskFactorsTripped(['render.yaml'], factors).length, 1)
   assert.equal(riskFactorsTripped(['scripts/auto-update.sh'], factors).length, 1)
   assert.equal(riskFactorsTripped(['launchd/com.playola.plist'], factors).length, 1)
-  // factory control config
+  // deploy directory and its scripts/templates
+  assert.equal(riskFactorsTripped(['deploy/run-watch.sh'], factors).length, 1)
+  assert.equal(riskFactorsTripped(['deploy/install-launchd.sh'], factors).length, 1)
+  assert.equal(riskFactorsTripped(['deploy/com.playola.factory-watch.plist.template'], factors).length, 1)
+  // factory control plane: config and the evidence executable the build runs
   assert.equal(riskFactorsTripped(['factory/config.json'], factors).length, 1)
+  assert.equal(riskFactorsTripped(['factory/evidence'], factors).length, 1)
+  assert.equal(riskFactorsTripped(['server/factory/evidence/record.sh'], factors).length, 1)
   // but an ordinary source file trips nothing
   assert.equal(riskFactorsTripped(['server/src/index.ts'], factors).length, 0)
+  // and the churny design folders the factory moves on every PR are not blanket-flagged
+  assert.equal(riskFactorsTripped(['factory/done/001-x/plan.md'], factors).length, 0)
+  assert.equal(riskFactorsTripped(['factory/ready/002-y/design.md'], factors).length, 0)
 })
 
 test('riskFactorsTripped returns the factors whose globs match a path', () => {

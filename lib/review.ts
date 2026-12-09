@@ -102,6 +102,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
         !github.ownerEngaged &&
         !github.humanChangesRequested && // constraint 11: no human has requested changes
         workshop.head(worktree) === github.head && // constraint 3: the risk verdict is about the commit that will merge
+        workshop.remoteBaseOid(claim.base) === github.baseOid && // constraint 9: refresh origin/<base> and confirm it is the commit GitHub will merge into
         riskFactorsTripped(workshop.changedPaths(worktree, claim.base), workshop.riskFactors()).length === 0
       ) {
         workshop.merge(number, github.head)

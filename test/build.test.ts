@@ -323,8 +323,9 @@ test('a truncated review history is treated as possible owner engagement (constr
   assert.equal(stateOf({ reviewThreads: { nodes: [{ id: 'T', isResolved: true, path: 'a', line: 1, comments: { pageInfo: { hasNextPage: true }, nodes: [{ id: 'c', ...by('greptile-apps'), body: 'nit' }] } }] } }).ownerEngaged, true)
 })
 
-test('the PR base and draft flag are reported', { concurrency: false }, () => {
+test('the PR base, base commit, and draft flag are reported', { concurrency: false }, () => {
   assert.equal(stateOf({ baseRefName: 'develop' }).base, 'develop')
+  assert.equal(stateOf({ baseRefOid: 'deadbeef' }).baseOid, 'deadbeef')
   assert.equal(stateOf({ isDraft: true }).draft, true)
   assert.equal(stateOf({}).draft, false)
 })
@@ -349,6 +350,7 @@ test("reviewBotReviewedHead is true only when the bot's own check has finished a
   assert.equal(stateOf(greptileCheck('SUCCESS')).reviewBotReviewedHead, true)
   assert.equal(stateOf(greptileCheck('NEUTRAL')).reviewBotReviewedHead, true)
   assert.equal(stateOf(greptileCheck('FAILURE')).reviewBotReviewedHead, false)
+  assert.equal(stateOf(greptileCheck('SKIPPED')).reviewBotReviewedHead, false) // a skipped check is not a completed review
   assert.equal(stateOf(greptileCheck(null, 'IN_PROGRESS')).reviewBotReviewedHead, false)
   assert.equal(stateOf({}).reviewBotReviewedHead, false) // no bot check present
   assert.equal(stateOf(greptileCheck('SUCCESS'), NO_BOT).reviewBotReviewedHead, false) // repo has no bot
@@ -381,6 +383,22 @@ test('changedPaths lists only the PR own changes against origin/<base>', () => {
   git('branch', '-qD', 'develop')
   const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
   assert.deepEqual(workshop.changedPaths(clone, 'develop').sort(), ['b.txt', 'db/migrations/001.sql'])
+})
+
+test('remoteBaseOid fetches the base branch and returns its current tip on origin', () => {
+  const { clone } = cliSetup(['develop'], (repo) => addDesign(repo, '001-first', true))
+  const git = (...args: string[]) => execFileSync('git', ['-C', clone, ...args], { encoding: 'utf8' })
+  // The base moves on at origin after the local checkout last saw it.
+  git('checkout', '-q', 'develop')
+  fs.writeFileSync(path.join(clone, 'base-moved.txt'), 'x')
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@example', 'commit', '-qm', 'base moves on')
+  const newTip = git('rev-parse', 'HEAD').trim()
+  git('push', '-q', 'origin', 'develop')
+  // Make the local origin/develop ref stale so only a fetch can see the new tip.
+  git('update-ref', 'refs/remotes/origin/develop', 'HEAD~1')
+  const workshop = realWorkshop(clone, 'owner/app', '/tmp/worktrees', '/tmp/runs', 'model', DEFAULT_CONFIG, OTHER_BOT)
+  assert.equal(workshop.remoteBaseOid('develop'), newTip)
 })
 
 test('changedPaths returns a non-ASCII filename unquoted, so a risk glob still matches it', () => {
@@ -632,6 +650,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     },
     head: () => head,
     changedPaths: () => options.changedPaths ?? [],
+    remoteBaseOid: () => 'base-sha',
     autoMergeEnabled: () => options.autoMerge ?? false,
     riskFactors: () => options.riskFactors ?? [BUILTIN_MIGRATION_FACTOR],
     linesChanged: () => options.lines ?? { added: 5, deleted: 5 },
@@ -656,7 +675,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       if (options.publish) return options.publish(worktree, number, changesScreens)
       return evidence.shift() ?? null
     },
-    pullRequestState: () => ({ state: 'open', head, base: started.claim.base, approved: false, conflicts: false, mergeKnown: true, draft: false, checks: 'passed', failedChecks: [], reviewBotScore: null, reviewBotReviewedHead: true, humanChangesRequested: false, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
+    pullRequestState: () => ({ state: 'open', head, base: started.claim.base, baseOid: 'base-sha', approved: false, conflicts: false, mergeKnown: true, draft: false, checks: 'passed', failedChecks: [], reviewBotScore: null, reviewBotReviewedHead: true, humanChangesRequested: false, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
     answerReview: async (_worktree, prompt) => {
       reviewPrompts.push(prompt)
       const action = options.answerAction ?? 'fixed'
@@ -1198,6 +1217,12 @@ test('an unanswered bot thread after the rounds are spent blocks auto-merge (con
 
 test('a PR whose GitHub base no longer matches the build base does not auto-merge (constraint 9)', async () => {
   const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, base: 'main' }, { state: 'closed' }] })
+  assert.equal(did.merged, 0)
+  assert.ok(did.waits >= 1)
+})
+
+test('a PR whose GitHub base commit differs from the fetched remote base does not auto-merge (constraint 9)', async () => {
+  const { did } = await buildPr({ ...LOW_RISK, github: [{ ...SCORED, reviewBotScore: 5, baseOid: 'a-rewritten-base-sha' }, { state: 'closed' }] })
   assert.equal(did.merged, 0)
   assert.ok(did.waits >= 1)
 })
