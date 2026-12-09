@@ -94,8 +94,8 @@ export interface Workshop {
   // Whether the design still sits in factory/ready on the base, so its move to factory/done is still owed. A design
   // whose PRs are all merged but that is still in factory/ready was never moved by a last-PR build and needs the owner.
   designAwaitingDone(design: string): boolean
-  // The owner's answers to earlier blockers (factory/ready/<design>/Answers.md), read from `dir` or, by default, the
-  // base view; null when there are none.
+  // The owner's answers to earlier blockers (factory/ready/<design>/Answers.md), read from the base view; null when
+  // there are none.
   ownerAnswers(design: string): string | null
   openPullRequest(worktree: string, branch: string, base: string, title: string, body: string): PullRequest
   // The pull request GitHub still shows as merged into `base` from this head branch, or null. Found even after the
