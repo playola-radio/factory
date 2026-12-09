@@ -10,6 +10,8 @@ export const MAX_RESULTS = 20
 const REQUIREMENT_ID = /^[a-z][a-z0-9_]{0,39}$/
 const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/
 const SHA = /^[0-9a-f]{7,40}$/
+const FULL_SHA = /^[0-9a-f]{40}$/
+export const DESIGN = /^\d{3}-[A-Za-z0-9._-]{1,116}$/
 const MAX_REPOS = 50
 export const MAX_FIX_PROMPT = 16384
 export const DETAIL_LIMIT = 300
@@ -20,6 +22,10 @@ export type OnboardResult =
   | ({ id: string; outcome: 'added' | 'not_added' } & Omit<RepoEntry, 'repo'>)
   | { id: string; outcome: 'cannot_open'; base: null; baseSha: null; checkedAt: null; checks: []; fixPrompt: null }
 export interface OnboardRequest { id: string; repo: string; greptileInstalled: boolean }
+export interface OwnerAnswer { id: string; runId: string; design: string; pr: number; text: string; author: { name: string; email: string }; sentAt: string }
+export type AnswerResult =
+  | { id: string; outcome: 'committed'; branch: string; commitSha: string; committedAt: string }
+  | { id: string; outcome: 'not_waiting'; branch: null; commitSha: null; committedAt: null }
 
 export const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
 
@@ -161,4 +167,36 @@ export function readRequests(raw: unknown, log: (message: string) => void): Onbo
     else log(`Ignoring an add request from the report server that is not understood: ${JSON.stringify(request)?.slice(0, 200)}.`)
   }
   return valid
+}
+
+export function answerResultProblem(result: AnswerResult): string | null {
+  if (typeof result.id !== 'string' || !UUID.test(result.id)) return 'its id is not a lower-case uuid'
+  if (result.outcome === 'not_waiting') return result.branch === null && result.commitSha === null && result.committedAt === null ? null : 'it is not waiting but still has a branch, commit or time'
+  if (result.outcome !== 'committed') return `its outcome "${result.outcome}" is not one the report server knows`
+  if (!isText(result.branch, 200)) return 'its branch is empty or over 200 characters'
+  if (typeof result.commitSha !== 'string' || !FULL_SHA.test(result.commitSha)) return 'its commit is not 40 lower-case hex characters'
+  if (!isUtcTime(result.committedAt)) return 'its commit time is not a UTC time'
+  return null
+}
+
+function ownerAnswer(raw: unknown): OwnerAnswer | null {
+  const { id, runId, design, pr, text, author, sentAt } = (raw ?? {}) as Record<string, unknown>
+  const { name, email } = (author ?? {}) as Record<string, unknown>
+  const valid = typeof id === 'string' && UUID.test(id) && typeof runId === 'string' && UUID.test(runId) && typeof design === 'string' && DESIGN.test(design) &&
+    Number.isInteger(pr) && (pr as number) >= 1 && isText(text, 16000) && isText(name, 100) && isText(email, 200) && isUtcTime(sentAt)
+  return valid ? { id, runId, design, pr: pr as number, text, author: { name, email }, sentAt: sentAt as string } : null
+}
+
+export function readOwnerAnswers(raw: unknown, log: (message: string) => void): OwnerAnswer[] {
+  const answers = (raw as { ownerAnswers?: unknown } | null)?.ownerAnswers
+  if (answers === undefined) return []
+  if (!Array.isArray(answers)) {
+    log('Ignoring the owner answers from the report server: they are not a list.')
+    return []
+  }
+  return answers.flatMap((answer) => {
+    const valid = ownerAnswer(answer)
+    if (!valid) log(`Ignoring an owner answer from the report server that is not understood: ${JSON.stringify(answer)?.slice(0, 200)}.`)
+    return valid ? [valid] : []
+  })
 }
