@@ -44,27 +44,24 @@ function section(existing: string, answer: OwnerAnswer): string {
 export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
   const pending = new Map<string, AnswerResult>()
 
-  // The repo, PR report and worktree this answer is for; 'busy' while a build is running for it (it may park again on
-  // the same blocker, so the answer waits for marge's next send); null when its build is not parked on that blocker.
+  // The repo, PR report and worktree this answer is for; 'busy' while the watcher is retrying a build still on that
+  // blocker (it may park there again, so the answer waits for marge's next send); null when it is not on that blocker.
   const waitingFor = (answer: OwnerAnswer) => {
     for (const repo of effects.repos) {
       const repoId = effects.repoIdOf(repo.path)
       const claim = effects.store.claimFor(repoId)
       if (claim?.runId !== answer.runId) continue
       if (claim.design !== answer.design) return null
-      // The watcher only un-pauses a repo to build it, and a build that stops on an owner blocker pauses it again.
-      const pause = effects.paused.get(repo.path)
-      if (!pause) return 'busy'
-      if (pause.code !== 2) return null
       const current = claim.prs.find((pr) => effects.store.prReport(repoId, pr.number)?.review?.state !== 'merged')
       const report = current && effects.store.prReport(repoId, current.number)
       if (current?.number !== answer.pr || !report || report.state !== 'needs attention' || !ownerBlocker(report)) return null
       if (!report.worktree || !fs.existsSync(report.worktree)) return null
-      // Worktrees sit beside the repo's build lock (see bin/factory.ts).
-      const lock = path.join(path.dirname(report.worktree), 'build.pid')
-      const holder = fs.existsSync(lock) ? Number(fs.readFileSync(lock, 'utf8')) : 0
-      if (holder && holder !== process.pid && effects.isAlive(holder)) return 'busy'
-      return { repo, repoId, report, lock }
+      // The watcher only un-pauses a repo to build it, and a build that stops on an owner blocker pauses it again.
+      const pause = effects.paused.get(repo.path)
+      if (!pause) return 'busy'
+      if (pause.code !== 2) return null
+      // Worktrees sit beside the repo's build lock (see bin/factory.ts); a build holding it makes acquireLock throw.
+      return { repo, repoId, report, lock: path.join(path.dirname(report.worktree), 'build.pid') }
     }
     return null
   }
@@ -93,9 +90,9 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
         git('commit', '-q', '-m', `chore: record the owner's answer for ${answer.design} PR ${answer.pr}`, '--only', '--', file)
       } catch (error) {
         // An answer that is not committed must not be left for the next build to read.
-        git('reset', '-q', '--', file)
         if (existed) fs.writeFileSync(absolute, existing)
         else fs.rmSync(absolute)
+        git('reset', '-q', '--', file)
         throw error
       }
     }
@@ -106,7 +103,7 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
   const handle = (answer: OwnerAnswer): AnswerResult | null => {
     const waiting = waitingFor(answer)
     if (waiting === 'busy') {
-      effects.log(`The owner's answer ${answer.id} waits: a build is running for its repo, so it is taken on a later send.`)
+      effects.log(`The owner's answer ${answer.id} waits: the watcher is retrying its build, so it is taken on a later send.`)
       return null
     }
     if (!waiting) return notWaiting(answer.id)

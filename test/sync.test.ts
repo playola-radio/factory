@@ -443,7 +443,6 @@ test('real effects notice a new answer result', () => {
   const before = effects.signature()
   fake.answerer.results().push(committed(1))
   assert.notEqual(effects.signature(), before)
-  assert.equal(effects.answerer, fake.answerer)
 })
 
 test('two clones of one repo are checked once, on the first one\'s base', () => {

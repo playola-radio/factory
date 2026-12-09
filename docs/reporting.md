@@ -277,8 +277,8 @@ old. The factory logs and ignores an answer it does not understand. `lib/ownerAn
 
 The factory takes an answer only when that run's repo is paused with exit code 2, its claim is for that `design`, the
 first PR not merged is `pr` and needs attention with an owner blocker and its worktree is there. While a build is
-running for the repo (the watcher has un-paused it, or a build holds its lock) the answer is reported as nothing and
-taken when it is sent again, since that build may stop on the same blocker.
+running on that same blocker (the watcher has un-paused the repo to retry it, or a build holds its lock) the answer is
+reported as nothing and taken when it is sent again, since that build may stop on the blocker again.
 It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (never the base branch):
 
 ```

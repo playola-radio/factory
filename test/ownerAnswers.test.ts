@@ -69,7 +69,7 @@ function setup(options: { answers?: string } = {}) {
 const remoteLog = (remote: string, format: string) => git(remote, 'log', '-1', `--format=${format}`, BRANCH)
 
 test('an answer for a parked build is committed alone on its PR branch, pushed, and the repo un-paused', () => {
-  const { answerer, worktree, remote, clone, paused } = setup()
+  const { answerer, worktree, worktreesDir, remote, clone, paused } = setup()
   fs.writeFileSync(path.join(worktree, 'app.ts'), 'edited\n')
   fs.writeFileSync(path.join(worktree, 'staged.ts'), 'staged\n')
   git(worktree, 'add', 'staged.ts')
@@ -81,6 +81,7 @@ test('an answer for a parked build is committed alone on its PR branch, pushed, 
   assert.equal(remoteLog(remote, '%an <%ae> / %cn <%ce>'), 'Brian Keane <brian@example.com> / Marge <marge@example.com>')
   assert.equal(fs.readFileSync(path.join(worktree, ANSWERS), 'utf8'), `## Answer from Brian Keane — ${ANSWER.sentAt}\n<!-- marge-answer: ${ID} -->\n\n${ANSWER.text}\n`)
   assert.equal(paused.has(clone), false)
+  assert.equal(fs.existsSync(path.join(worktreesDir, 'build.pid')), false)
   const [result] = answerer.results()
   assert.deepEqual(result, { id: ID, outcome: 'committed', branch: BRANCH, commitSha: sha, committedAt: new Date(remoteLog(remote, '%cI')).toISOString() })
 })
@@ -124,6 +125,7 @@ for (const [name, change] of [
   ['the answer is for another run', ({ answer }) => (answer.runId = '11111111-2222-4333-8444-555555555555')],
   ['the PR is not waiting on an owner blocker', ({ store, blocked }) => store.savePrReport('owner/app', { ...blocked, implementation: { ...blocked.implementation, blockers: ['no simulator'] } })],
   ['the worktree is gone', ({ worktree }) => fs.rmSync(worktree, { recursive: true })],
+  ['the build has moved past the blocker and is running', ({ paused, store, blocked }) => (paused.clear(), store.savePrReport('owner/app', { ...blocked, state: 'implemented' }))],
 ] as [string, (world: ReturnType<typeof setup> & { answer: OwnerAnswer }) => void][]) {
   test(`an answer is not_waiting and changes nothing when ${name}`, () => {
     const world = { ...setup(), answer: { ...ANSWER } }
@@ -153,15 +155,6 @@ for (const [name, change] of [
     assert.equal(fs.existsSync(path.join(world.worktree, ANSWERS)), false)
   })
 }
-
-test('a stale build lock from a dead process does not stop an answer, and is cleared after', () => {
-  const { answerer, effects, worktreesDir } = setup()
-  fs.writeFileSync(path.join(worktreesDir, 'build.pid'), '999999')
-  effects.isAlive = () => false
-  answerer.receive([ANSWER])
-  assert.equal(answerer.results()[0].outcome, 'committed')
-  assert.equal(fs.existsSync(path.join(worktreesDir, 'build.pid')), false)
-})
 
 test('a push that fails is logged, keeps the pause and reports nothing, so a resend tries again', () => {
   const { answerer, effects, paused, clone, logs, remote } = setup()

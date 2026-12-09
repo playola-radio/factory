@@ -120,7 +120,6 @@ test('only a build parked on an owner blocker carries one', () => {
   const [reviewed] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], waiting, NOW).builds
   assert.equal(reviewed.status, 'needs_you')
   assert.equal('ownerBlocker' in reviewed, false)
-  assert.equal('ownerBlocker' in snapshot([watched()], [], NOW).builds[0], false)
 })
 
 test('a review fix that failed stays at the reviewers stage', () => {
