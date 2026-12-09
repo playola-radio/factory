@@ -71,9 +71,10 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     return { state: 'stopped', number: pr.number, reason: `PR ${pr.number}'s review gate ended "${previous.gate.state}": ${open.join('; ')}. Its work is in ${previous.worktree}.` }
   }
   let attempts = previous?.attempts ?? (previous ? 1 : 0)
-  if (previous && ownerBlocker(previous)) {
+  const waitingOn = previous && ownerBlocker(previous)
+  if (previous && waitingOn) {
     // A new answer grants a fresh run; the same answers (or none) leave the build waiting without spending an attempt.
-    if (answersHash(workshop.ownerAnswers(claim.design)) === (previous.answersHash ?? null)) return ownerStop(previous, claim)
+    if (answersHash(workshop.ownerAnswers(claim.design)) === (previous.answersHash ?? null)) return ownerStop(previous, claim, waitingOn)
     attempts = 0
   }
   if (previous && attempts >= MAX_ATTEMPTS) {
@@ -150,29 +151,24 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   world.store.savePrReport(claim.repo, report)
   world.store.record({ ...event, at: world.now(), type: `pr ${report.state}` }, report)
   if (report.state === 'implemented') return gate(report)
-  return ownerBlocker(report) ? ownerStop(report, claim) : report
+  const blocker = ownerBlocker(report)
+  return blocker ? ownerStop(report, claim, blocker) : report
 }
 
 export function ownerBlocker(report: PrReport): string | null {
-  for (const blocker of report.implementation.blockers) {
-    const text = blocker.trim()
+  const owner = report.implementation.blockers.map((blocker) => blocker.trim()).filter((text) => {
     const lower = text.toLowerCase()
-    if (lower.startsWith(NEEDS_OWNER)) return text.slice(NEEDS_OWNER.length).trim()
-    if (lower.startsWith(DEMO_OFF)) return text
-  }
-  return null
+    return lower.startsWith(NEEDS_OWNER) || lower.startsWith(DEMO_OFF)
+  })
+  return owner.length > 0 ? owner.join('; ') : null
 }
 
 export function answersHash(text: string | null): string | null {
   return text === null ? null : createHash('sha256').update(text).digest('hex')
 }
 
-function ownerStop(report: PrReport, claim: Claim): PrBuildReport {
-  const blocker = ownerBlocker(report) ?? ''
-  const reason = blocker.toLowerCase().startsWith(DEMO_OFF)
-    ? `PR ${report.number} cannot record its demo (${blocker}). Give the repo's demo env what it is missing, then abandon and rebuild the design. Its work is in ${report.worktree}.`
-    : `PR ${report.number} needs the owner: ${blocker}. Answer in factory/ready/${claim.design}/Answers.md on ${claim.base}; the next retry picks it up. Its work is in ${report.worktree}.`
-  return { state: 'stopped', number: report.number, reason }
+function ownerStop(report: PrReport, claim: Claim, blocker: string): PrBuildReport {
+  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner (${blocker}). Once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done; the next retry picks it up. Its work is in ${report.worktree}.` }
 }
 
 // A stand-in report for a PR found already merged on GitHub with no local record, so the store treats it as done

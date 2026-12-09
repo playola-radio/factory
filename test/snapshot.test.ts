@@ -102,7 +102,7 @@ test('an owner blocker on a paused repo needs you, with the Answers.md path firs
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
   const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
   const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
-  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — answer in factory/ready/${CLAIM.design}/Answers.md on ${CLAIM.base}: the voice model file`])
+  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, commit factory/ready/${CLAIM.design}/Answers.md on ${CLAIM.base} saying what was done: needs owner: the voice model file`])
   assert.equal(snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds[0].status, 'stopped')
 })
 

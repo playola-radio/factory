@@ -597,7 +597,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; baseAnswers?: string; worktreeAnswers?: string } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; worktreeAnswers?: string } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -658,7 +658,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     uncommittedFiles: () => options.uncommitted ?? [],
     markDesignBuilt: () => steps.push('design marked built') === 1,
     designAwaitingDone: (design) => fs.existsSync(path.join(repo, 'factory', 'ready', design)),
-    ownerAnswers: (_design, dir) => (dir ? options.worktreeAnswers : options.baseAnswers) ?? null,
+    ownerAnswers: (_design, dir) => (dir ? (options.worktreeAnswers ?? null) : null),
     openPullRequest: (_worktree, branch, base, title, body) => {
       steps.push('opened')
       opened.push({ branch, base, title, body })
@@ -925,9 +925,10 @@ test('a demo env that does not turn the feature on stops the PR at once instead 
 const NEEDS_OWNER_RESULT: Implementation = { ...BLOCKED, blockers: [`${NEEDS_OWNER} the voice model file, only on your laptop`] }
 
 test('ownerBlocker matches needs-owner and demo-off prefixes case-insensitively', () => {
-  const blocked = (blocker: string) => ({ implementation: { ...BLOCKED, blockers: ['other', blocker] } }) as PrReport
-  assert.equal(ownerBlocker(blocked('Needs Owner:  the model file')), 'the model file')
+  const blocked = (...blockers: string[]) => ({ implementation: { ...BLOCKED, blockers: ['other', ...blockers] } }) as PrReport
+  assert.equal(ownerBlocker(blocked('Needs Owner:  the model file')), 'Needs Owner:  the model file')
   assert.equal(ownerBlocker(blocked(`${DEMO_OFF} no stand-in`)), `${DEMO_OFF} no stand-in`)
+  assert.equal(ownerBlocker(blocked('needs owner:', 'needs owner: a value')), 'needs owner:; needs owner: a value')
   assert.equal(ownerBlocker(blocked('no simulator login')), null)
 })
 
@@ -954,7 +955,6 @@ test('a new Answers.md grants a fresh run even after the attempts ran out, and t
   assert.equal(next.state, 'stopped')
   const saved = world.store.prReport('owner/app', 1)
   assert.deepEqual([saved?.attempts, saved?.answersHash], [1, answersHash('The model is at s3://bucket/voice.bin')])
-  workshop.ownerAnswers = () => 'The model is at s3://bucket/voice.bin'
   assert.equal((await build()).state, 'stopped')
   assert.equal(prompts.length, 2)
 })

@@ -87,7 +87,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const blocker = repo.exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
   const [status, reason]: [Build['status'], string] =
     blocker
-      ? ['needs_you', `Needs you — answer in factory/ready/${claim.design}/Answers.md on ${claim.base}: ${blocker}`]
+      ? ['needs_you', `Needs you — once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done: ${blocker}`]
       : repo.exitCode !== null
       ? ['stopped', `factory build exited ${repo.exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
