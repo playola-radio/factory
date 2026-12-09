@@ -101,6 +101,17 @@ listed in its scratch folder. Every PR the factory opens then shows one of four 
 
 A review round posts an outcome again only when the recorded evidence changed.
 
+## When a build needs you
+
+When the implementer needs something only you can supply (a file that exists only on your laptop, a value, a decision, an out-of-band setting), it finishes the rest and reports a blocker starting with `needs owner:`.
+A demo env that cannot turn the feature on is handled the same way (see "Demo environment").
+The factory stops retrying that PR, and the report server shows the build as `needs_you` with what is needed.
+
+To answer, commit `factory/ready/<design>/Answers.md` to the base branch (or change it, if it exists): any change counts as a new answer.
+The implementer, the review gate and the review fixer all read it, and it wins over the design and the plan.
+The next retry (within about 30 minutes) picks it up, shows it to the implementer, and a new answer grants a fresh run of attempts.
+Never put a secret in `Answers.md`: set secrets out of band, then commit a short confirmation.
+
 ## Demo environment
 
 Where a repo calls for UX evidence, a PR records its "Done when" items against the safe demo environment the repo
@@ -111,7 +122,8 @@ The demo must be able to turn on every feature it records. When a PR makes the a
 LLM, a GitHub App, another company's API), that PR also ships a local stand-in for it, wires it into
 `make demo-env`, lists it in `factory/DEMO.md`, and makes the bring-up check that the feature's routes answer (not
 503). Before recording, the implementer confirms the feature is on; if the demo cannot turn it on, it reports
-`demo env does not enable this feature: <what is missing>` and the build stops at once instead of retrying.
+`demo env does not enable this feature: <what is missing>`, and the build waits for you like any other owner blocker (see
+"When a build needs you"): fix the demo env on the base branch, then say so in `Answers.md`.
 
 ## Repo requirements
 

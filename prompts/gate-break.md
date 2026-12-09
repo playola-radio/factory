@@ -7,6 +7,7 @@ Return findings as structured output.
 
 Review the changes on this branch against `origin/{{base}}`; run `git diff origin/{{base}}...HEAD` to see them, and read the surrounding code wherever you need to.
 The spec is the design folder `{{design_dir}}` ({{design_files}}, and `screenshots/` if it has one).
+Where `{{design_dir}}/Answers.md` exists, it holds the owner's answers to earlier blockers; it wins over the rest of the design and the plan.
 This branch builds only PR {{pr_number}}, "{{pr_title}}": the section `## PR {{pr_number}}` of `{{design_dir}}/ImplementationPlan.md` says which part of the design it delivers.
 Work the plan gives to another PR is not missing here.
 

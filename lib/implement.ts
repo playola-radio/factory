@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { branchPrefix, ensureDiskSpace } from './build.ts'
@@ -5,7 +6,7 @@ import type { World } from './build.ts'
 import { readDesign } from './design.ts'
 import { runGate } from './gate.ts'
 import { watchPr } from './review.ts'
-import { designValues, renderPrompt } from './prompts.ts'
+import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
 import { readApprovedPlan } from './readiness.ts'
 import type { Claim, Implementation, PrReport, PullRequest } from './store.ts'
 import type { PlannedPr } from './types.ts'
@@ -21,6 +22,9 @@ const MAX_ATTEMPTS = 3
 // The blocker an implementer reports when the demo env cannot run the feature it must record. Another attempt cannot
 // fix that without the owner, so the PR stops at once instead of retrying.
 export const DEMO_OFF = 'demo env does not enable this feature:'
+// The prefix of a blocker only the owner can clear (a file on their laptop, an out-of-band secret). The build pauses on
+// it until the owner's Answers.md changes.
+export const NEEDS_OWNER = 'needs owner:'
 // The progress suffix a PR was opened under; its total is whatever the plan's length was then, so it is dropped before titles are compared.
 const PROGRESS_SUFFIX = / \(PR \d+\/\d+\)$/
 
@@ -66,9 +70,13 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     const open = [...previous.gate.problems, ...(previous.gate.rounds.at(-1)?.findings ?? []).map((finding) => `[${finding.severity}] ${finding.where}: ${finding.problem}`)]
     return { state: 'stopped', number: pr.number, reason: `PR ${pr.number}'s review gate ended "${previous.gate.state}": ${open.join('; ')}. Its work is in ${previous.worktree}.` }
   }
-  const attempts = previous?.attempts ?? (previous ? 1 : 0)
-  const demoStop = previous && demoOff(previous)
-  if (demoStop) return demoStop
+  let attempts = previous?.attempts ?? (previous ? 1 : 0)
+  const waitingOn = previous && ownerBlocker(previous)
+  if (previous && waitingOn) {
+    // A new answer grants a fresh run; the same answers (or none) leave the build waiting without spending an attempt.
+    if (answersHash(workshop.ownerAnswers(claim.design)) === (previous.answersHash ?? null)) return ownerStop(previous, claim, waitingOn)
+    attempts = 0
+  }
   if (previous && attempts >= MAX_ATTEMPTS) {
     return { state: 'stopped', number: pr.number, reason: `PR ${pr.number} still needs attention after ${attempts} attempts: ${previous.problems.join('; ')}. Its work is in ${previous.worktree}.` }
   }
@@ -110,7 +118,9 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
 
   const event = { repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number }
   world.store.record({ ...event, at: world.now(), type: 'pr started' })
-  const values = { ...designValues(readDesign(worktree, number)), pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
+  // Read from the base view, like the check above, so a worktree whose merge of the base failed cannot hide a new answer.
+  const answers = workshop.ownerAnswers(claim.design)
+  const values = { ...designValues(readDesign(worktree, number)), owner_answers: ownerAnswersValue(answers), pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
   const prompt = previous && merge
     ? renderPrompt('finish', {
         ...values,
@@ -132,6 +142,7 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     state: problems.length === 0 ? 'implemented' : 'needs attention',
     number: pr.number,
     attempts: attempts + 1,
+    answersHash: answersHash(answers),
     branch,
     worktree,
     commits: commits.map((message) => message.split('\n')[0]),
@@ -141,13 +152,24 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   world.store.savePrReport(claim.repo, report)
   world.store.record({ ...event, at: world.now(), type: `pr ${report.state}` }, report)
   if (report.state === 'implemented') return gate(report)
-  return demoOff(report) ?? report
+  const blocker = ownerBlocker(report)
+  return blocker ? ownerStop(report, claim, blocker) : report
 }
 
-function demoOff(report: PrReport): PrBuildReport | null {
-  const blocker = report.implementation.blockers.find((text) => text.toLowerCase().startsWith(DEMO_OFF))
-  if (!blocker) return null
-  return { state: 'stopped', number: report.number, reason: `PR ${report.number} cannot record its demo (${blocker}). Give the repo's demo env what it is missing, then abandon and rebuild the design. Its work is in ${report.worktree}.` }
+export function ownerBlocker(report: PrReport): string | null {
+  const owner = report.implementation.blockers.map((blocker) => blocker.trim()).filter((text) => {
+    const lower = text.toLowerCase()
+    return lower.startsWith(NEEDS_OWNER) || lower.startsWith(DEMO_OFF)
+  })
+  return owner.length > 0 ? owner.join('; ') : null
+}
+
+export function answersHash(text: string | null): string | null {
+  return text === null ? null : createHash('sha256').update(text).digest('hex')
+}
+
+function ownerStop(report: PrReport, claim: Claim, blocker: string): PrBuildReport {
+  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner (${blocker}). Once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done; the next retry picks it up. Its work is in ${report.worktree}.` }
 }
 
 // A stand-in report for a PR found already merged on GitHub with no local record, so the store treats it as done

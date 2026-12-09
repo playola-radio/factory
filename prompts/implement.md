@@ -5,6 +5,7 @@ Nobody is watching: do not ask questions, and do not stop to check in.
 Its section in `{{design_dir}}/ImplementationPlan.md` (`## PR {{pr_number}}`) lists every change and every test.
 The design folder `{{design_dir}}` ({{design_files}}, and its `screenshots/` if it has one) is the truth about what a user sees and what the server does; where the plan and the design disagree, the design wins.
 
+{{owner_answers}}
 **Where:** this directory is a fresh checkout on branch `{{branch}}`, cut from `{{base}}`.
 Work only here.
 `TMPDIR` is set to a private scratch folder the factory owns and deletes for you: send build and test output there (it is already your temp dir), and never write large build artifacts under your home or anywhere else on the disk.
@@ -38,7 +39,9 @@ Work only here.
 **Not yours:** do not push, open a pull request, run a review gate, call another AI tool, or edit anything under `factory/` other than `factory/DEMO.md`.
 The factory does what comes next.
 
-If a step needs something you do not have (a login, a device, a secret), finish everything else, commit it, and list that step under `blockers`.
+If a step needs something only the owner can supply (a file, value or decision not reachable from this machine or any repo it can read, or an out-of-band setting or secret), finish everything else, commit it, and report that blocker starting with exactly `needs owner:` followed by exactly what is needed and how the owner can provide it.
+The owner answers by committing `Answers.md` in this design's folder on `{{base}}`; never ask them to put a secret there (secrets go out of band, and the owner then commits a short confirmation).
+If a step needs anything else you do not have (a login, a device), finish everything else, commit it, and list that step under `blockers`.
 If the plan cannot be built as written, stop and say exactly why under `blockers`.
 
 Return: `status` (`done` only when every change and test in the section is committed and every check passes, else `blocked`), a `summary` of what you built and anything the reviewer should look at, `checks` (each command that has to pass and that you ran last, and whether it did.

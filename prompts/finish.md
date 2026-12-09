@@ -5,6 +5,7 @@ Nobody is watching: do not ask questions, and do not stop to check in.
 Its section in `{{design_dir}}/ImplementationPlan.md` (`## PR {{pr_number}}`) lists every change and every test.
 The design folder `{{design_dir}}` ({{design_files}}, and its `screenshots/` if it has one) is the truth; where the plan and the design disagree, the design wins.
 
+{{owner_answers}}
 **Where:** this directory, on branch `{{branch}}`, which goes into `{{base}}`.
 The earlier run's work is already committed here: do not redo it.
 `TMPDIR` is set to a private scratch folder the factory owns and deletes for you: send build and test output there, and never write large build artifacts under your home or anywhere else on the disk. {{merge_note}}
@@ -38,7 +39,9 @@ Whatever blocked the earlier run may have been cleared since; the repo's rules m
 **Not yours:** do not push, open a pull request, run a review gate, call another AI tool, or edit anything under `factory/` other than `factory/DEMO.md`.
 The factory does what comes next.
 
-If a step still needs something you do not have, finish everything else, commit it, and list that step under `blockers` with exactly what you tried and what happened.
+If a step still needs something only the owner can supply (a file, value or decision not reachable from this machine or any repo it can read, or an out-of-band setting or secret), finish everything else, commit it, and report that blocker starting with exactly `needs owner:` followed by exactly what is needed and how the owner can provide it.
+The owner answers by committing `Answers.md` in this design's folder on `{{base}}`; never ask them to put a secret there (secrets go out of band, and the owner then commits a short confirmation).
+If a step still needs anything else you do not have, finish everything else, commit it, and list that step under `blockers` with exactly what you tried and what happened.
 
 Return: `status` (`done` only when every change and test in the section is committed and every check passes, else `blocked`), a `summary` of the whole PR as it now stands and anything the reviewer should look at, `checks` (each command that has to pass and that you ran last, and whether it did.
 Leave out anything you ran expecting it to fail, such as breaking the code on purpose to prove a test catches it; describe that in `summary` instead.
