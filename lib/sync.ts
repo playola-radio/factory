@@ -8,11 +8,12 @@ import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
 import type { Store } from './store.ts'
 import type { Onboarder } from './onboard.ts'
+import type { OwnerAnswerer } from './ownerAnswers.ts'
 import { repoEntries } from './repos.ts'
 import type { ResultStore, Watched } from './repos.ts'
 import type { Requirement } from './requirements.ts'
-import { MAX_RESULTS, UUID, answerProblem, checkRequirements, cleanRepos, isText, isUtcTime, readRequests } from './syncRules.ts'
-import type { OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
+import { MAX_RESULTS, UUID, answerProblem, answerResultProblem, checkRequirements, cleanRepos, isText, isUtcTime, readOwnerAnswers, readRequests } from './syncRules.ts'
+import type { AnswerResult, OnboardRequest, OnboardResult, RepoEntry } from './syncRules.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
 // Pushes the factory's state to the report server (POST /v1/factory/sync, contract in docs/reporting.md): on every
@@ -38,6 +39,8 @@ export interface SyncEffects {
   onboarding(): { requirements: Requirement[]; repos: RepoEntry[]; answers: OnboardResult[] } | null
   received(requests: OnboardRequest[]): void
   delivered(ids: string[]): void
+  // Commits the owner's answers sent back from the report server and keeps their results to send; null takes none.
+  answerer: OwnerAnswerer | null
   now(): Date
   sleep(ms: number, signal: AbortSignal): Promise<void>
   log(message: string): void
@@ -119,8 +122,9 @@ function nextPush(effects: SyncEffects) {
   const lines = readLog(text, log, cursor)
   const watched = effects.repos()
   const onboarding = effects.onboarding()
-  const part: { requirements?: Requirement[]; repos?: RepoEntry[]; results?: OnboardResult[] } = {}
+  const part: { requirements?: Requirement[]; repos?: RepoEntry[]; results?: OnboardResult[]; answerResults?: AnswerResult[] } = {}
   const rejectedIds: string[] = []
+  const rejectedAnswerIds: string[] = []
   let moreAnswers = false
   if (onboarding) {
     checkRequirements(onboarding.requirements)
@@ -143,6 +147,16 @@ function nextPush(effects: SyncEffects) {
     }
     if (results.length > 0) part.results = results
   }
+  const answerResults: AnswerResult[] = []
+  for (const result of effects.answerer?.results() ?? []) {
+    const why = answerResultProblem(result)
+    if (why) {
+      log(`Not sending the result of owner answer ${result.id} to the report server: ${why}.`)
+      rejectedAnswerIds.push(result.id)
+    } else if (answerResults.length === MAX_RESULTS) moreAnswers = true
+    else answerResults.push(result)
+  }
+  if (answerResults.length > 0) part.answerResults = answerResults
   const events: object[] = []
   const artifacts: Artifact[] = []
   let end = cursor
@@ -167,8 +181,18 @@ function nextPush(effects: SyncEffects) {
     events,
     artifacts,
     ...(part.results && { onboardResults: part.results }),
+    ...(part.answerResults && { answerResults: part.answerResults }),
   }
-  return { body, end, artifactIds: artifacts.map((artifact) => artifact.id), sentIds: (part.results ?? []).map((result) => result.id), rejectedIds, more: moreAnswers || end < (pending.at(-1)?.end ?? cursor) }
+  return {
+    body,
+    end,
+    artifactIds: artifacts.map((artifact) => artifact.id),
+    sentIds: (part.results ?? []).map((result) => result.id),
+    rejectedIds,
+    sentAnswerIds: answerResults.map((result) => result.id),
+    rejectedAnswerIds,
+    more: moreAnswers || end < (pending.at(-1)?.end ?? cursor),
+  }
 }
 
 // The body the next push would carry, without its history, for looking at what the factory is about to say about repos.
@@ -208,6 +232,7 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
       if (now >= retryAt && (more || signature !== sentSignature || now >= heartbeatAt)) {
         const push = nextPush(effects)
         if (push.rejectedIds.length > 0) effects.delivered(push.rejectedIds)
+        if (push.rejectedAnswerIds.length > 0) effects.answerer?.delivered(push.rejectedAnswerIds)
         const { status, reply } = await effects.post(`${url}/v1/factory/sync`, token, JSON.stringify(push.body))
         if (status !== 204 && status !== 200) throw new Error(`the report server answered ${status}`)
         if (status === 200) effects.received(readRequests(reply, effects.log))
@@ -223,6 +248,8 @@ export async function syncLoop(env: NodeJS.ProcessEnv, effects: SyncEffects, sto
             effects.log(`Could not mark answers as delivered: ${(error as Error).message}`)
           }
         }
+        if (push.sentAnswerIds.length > 0) effects.answerer?.delivered(push.sentAnswerIds)
+        if (status === 200) effects.answerer?.receive(readOwnerAnswers(reply, effects.log))
       }
     } catch (error) {
       effects.log(`Could not report to the report server; trying again in a minute: ${(error as Error).message}`)
@@ -266,12 +293,12 @@ function fileMark(file: string): string {
 }
 
 // The real world for the sender: the factory's store and log, the watched repos and the network.
-export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource): SyncEffects {
+export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource, answerer?: OwnerAnswerer): SyncEffects {
   const events = path.join(home, 'events.jsonl')
   const watched = () => watchedRepos(repos, log)
   return {
     store,
-    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json'))]),
+    signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json')), answerer?.results().map((result) => result.id)]),
     repos: () =>
       repos.map((repo) => {
         const id = repoIdOfClone(repo.path)
@@ -303,6 +330,7 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
     onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list), answers: onboarding.onboarder.answers() },
     received: (requests) => onboarding?.onboarder.receive(requests),
     delivered: (ids) => onboarding?.onboarder.delivered(ids),
+    answerer: answerer ?? null,
     now: () => new Date(),
     sleep,
     log,
