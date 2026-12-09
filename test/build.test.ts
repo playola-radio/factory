@@ -944,11 +944,11 @@ test('an owner blocker with unchanged answers stops without implementing or spen
 })
 
 test('a new Answers.md grants a fresh run even after the attempts ran out, and the implementer sees it', async () => {
-  const { build, prompts, world, workshop } = await buildPr({ result: NEEDS_OWNER_RESULT })
+  const { build, prompts, world, workshop, repo } = await buildPr({ result: NEEDS_OWNER_RESULT })
   const stored = world.store.prReport('owner/app', 1)
   if (!stored) throw new Error('no report')
   world.store.savePrReport('owner/app', { ...stored, attempts: 3 })
-  workshop.ownerAnswers = () => 'The model is at s3://bucket/voice.bin'
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'The model is at s3://bucket/voice.bin' : null)
   const next = await build()
   assert.equal(prompts.length, 2)
   assert.match(prompts[1], /s3:\/\/bucket\/voice\.bin/)
@@ -958,20 +958,6 @@ test('a new Answers.md grants a fresh run even after the attempts ran out, and t
   assert.deepEqual([saved?.attempts, saved?.answersHash], [1, answersHash('The model is at s3://bucket/voice.bin')])
   assert.equal((await build()).state, 'stopped')
   assert.equal(prompts.length, 2)
-})
-
-test("an answer on the PR's branch is what the retry check reads, and it grants a fresh run", async () => {
-  const { build, prompts, world, workshop, repo } = await buildPr({ result: NEEDS_OWNER_RESULT })
-  const reads: (string | undefined)[] = []
-  workshop.ownerAnswers = (_design, worktree) => {
-    reads.push(worktree)
-    return worktree === repo ? 'The model is at s3://bucket/voice.bin' : null
-  }
-  await build()
-  assert.deepEqual(reads, [repo, repo])
-  assert.equal(prompts.length, 2)
-  assert.match(prompts[1], /s3:\/\/bucket\/voice\.bin/)
-  assert.equal(world.store.prReport('owner/app', 1)?.attempts, 1)
 })
 
 test("the answers read through the PR's worktree reach the first prompt and are hashed onto the report", async () => {
