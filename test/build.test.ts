@@ -658,7 +658,8 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     uncommittedFiles: () => options.uncommitted ?? [],
     markDesignBuilt: () => steps.push('design marked built') === 1,
     designAwaitingDone: (design) => fs.existsSync(path.join(repo, 'factory', 'ready', design)),
-    ownerAnswers: () => options.answers ?? null,
+    // Answers are read through the PR's worktree, so a call without one sees none.
+    ownerAnswers: (_design, worktree) => (worktree ? options.answers ?? null : null),
     openPullRequest: (_worktree, branch, base, title, body) => {
       steps.push('opened')
       opened.push({ branch, base, title, body })
@@ -935,7 +936,7 @@ test('ownerBlocker matches needs-owner and demo-off prefixes case-insensitively'
 test('an owner blocker with unchanged answers stops without implementing or spending an attempt', async () => {
   const { report, build, prompts, world } = await buildPr({ result: NEEDS_OWNER_RESULT })
   assert.equal(report.state, 'stopped')
-  assert.match(report.state === 'stopped' ? report.reason : '', /Answers\.md on feature\/x/)
+  assert.match(report.state === 'stopped' ? report.reason : '', /answer on marge .*Answers\.md on factory\/001-first\/pr-1\)/)
   const again = await build()
   assert.equal(again.state, 'stopped')
   assert.equal(prompts.length, 1)
@@ -943,11 +944,11 @@ test('an owner blocker with unchanged answers stops without implementing or spen
 })
 
 test('a new Answers.md grants a fresh run even after the attempts ran out, and the implementer sees it', async () => {
-  const { build, prompts, world, workshop } = await buildPr({ result: NEEDS_OWNER_RESULT })
+  const { build, prompts, world, workshop, repo } = await buildPr({ result: NEEDS_OWNER_RESULT })
   const stored = world.store.prReport('owner/app', 1)
   if (!stored) throw new Error('no report')
   world.store.savePrReport('owner/app', { ...stored, attempts: 3 })
-  workshop.ownerAnswers = () => 'The model is at s3://bucket/voice.bin'
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'The model is at s3://bucket/voice.bin' : null)
   const next = await build()
   assert.equal(prompts.length, 2)
   assert.match(prompts[1], /s3:\/\/bucket\/voice\.bin/)
@@ -959,7 +960,7 @@ test('a new Answers.md grants a fresh run even after the attempts ran out, and t
   assert.equal(prompts.length, 2)
 })
 
-test("the base's answers reach the first prompt and are hashed onto the report", async () => {
+test("the answers read through the PR's worktree reach the first prompt and are hashed onto the report", async () => {
   const { prompts, world } = await buildPr({ answers: 'use port 9000' })
   assert.match(prompts[0], /use port 9000/)
   assert.equal(world.store.prReport('owner/app', 1)?.answersHash, answersHash('use port 9000'))
@@ -1175,7 +1176,7 @@ test("a bot's finding is fixed, pushed, answered in its thread, resolved, and re
   assert.equal(reviewState(report), 'merged')
 })
 
-test("the base's answers reach the review-fix prompt", async () => {
+test("the answers read through the PR's worktree reach the review-fix prompt", async () => {
   const { reviewPrompts } = await buildPr({ answers: 'use port 9000', github: [{ items: [BOT_THREAD] }, { approved: true }] })
   assert.match(reviewPrompts[0], /Answers from the owner/)
   assert.match(reviewPrompts[0], /use port 9000/)

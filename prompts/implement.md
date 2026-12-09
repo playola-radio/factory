@@ -40,7 +40,7 @@ Work only here.
 The factory does what comes next.
 
 If a step needs something only the owner can supply (a file, value or decision not reachable from this machine or any repo it can read, or an out-of-band setting or secret), finish everything else, commit it, and report that blocker starting with exactly `needs owner:` followed by exactly what is needed and how the owner can provide it.
-The owner answers by committing `Answers.md` in this design's folder on `{{base}}`; never ask them to put a secret there (secrets go out of band, and the owner then commits a short confirmation).
+The owner answers on marge (the report server), and the factory commits the answer to `Answers.md` in this design's folder on this PR's branch, `{{branch}}` (the owner may also commit it there by hand); never ask them to put a secret in an answer (secrets go out of band, and the owner then answers with a short confirmation).
 If a step needs anything else you do not have (a login, a device), finish everything else, commit it, and list that step under `blockers`.
 If the plan cannot be built as written, stop and say exactly why under `blockers`.
 

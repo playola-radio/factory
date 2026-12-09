@@ -107,10 +107,14 @@ When the implementer needs something only you can supply (a file that exists onl
 A demo env that cannot turn the feature on is handled the same way (see "Demo environment").
 The factory stops retrying that PR, and the report server shows the build as `needs_you` with what is needed.
 
-To answer, commit `factory/ready/<design>/Answers.md` to the base branch (or change it, if it exists): any change counts as a new answer.
+To answer, type it into the answer box on the build's page on marge.
+The factory picks it up on its next sync (within about a minute while `factory watch` runs), adds it as a dated section to `factory/ready/<design>/Answers.md` on that PR's own branch, commits only that file (authored by you), pushes the branch and retries the build on its next poll.
+Marge then shows the commit, or that the build was no longer waiting; an answer the factory has not picked up within 15 minutes can be sent again.
+You can also commit `Answers.md` on the PR's branch (`factory/<design>/pr-<n>`) yourself, in that PR's worktree on the factory's machine (`factory build` prints where): any change counts as a new answer. The factory does not fetch the PR's branch, so a commit made anywhere else is not seen.
+Never answer on the base branch: the factory never pushes there, and once a PR's branch has an answer, `Answers.md` on the base is not read for that PR. The answer reaches the base when the PR merges.
 The implementer, the review gate and the review fixer all read it, and it wins over the design and the plan.
-The next retry (within about 30 minutes) picks it up, shows it to the implementer, and a new answer grants a fresh run of attempts.
-Never put a secret in `Answers.md`: set secrets out of band, then commit a short confirmation.
+A new answer is shown to the implementer and grants a fresh run of attempts.
+Never put a secret in an answer: set secrets out of band, then answer with a short confirmation.
 
 ## Demo environment
 
@@ -123,7 +127,7 @@ LLM, a GitHub App, another company's API), that PR also ships a local stand-in f
 `make demo-env`, lists it in `factory/DEMO.md`, and makes the bring-up check that the feature's routes answer (not
 503). Before recording, the implementer confirms the feature is on; if the demo cannot turn it on, it reports
 `demo env does not enable this feature: <what is missing>`, and the build waits for you like any other owner blocker (see
-"When a build needs you"): fix the demo env on the base branch, then say so in `Answers.md`.
+"When a build needs you"): fix the demo env on the base branch, then say so in an answer.
 
 ## Repo requirements
 

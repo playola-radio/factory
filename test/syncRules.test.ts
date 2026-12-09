@@ -3,8 +3,8 @@ import test from 'node:test'
 
 import { requirements } from '../lib/requirements.ts'
 import type { Check } from '../lib/requirements.ts'
-import { answerProblem, checkRequirements, cleanRepos, readRequests } from '../lib/syncRules.ts'
-import type { OnboardResult, RepoEntry } from '../lib/syncRules.ts'
+import { answerProblem, answerResultProblem, checkRequirements, cleanRepos, readOwnerAnswers, readRequests } from '../lib/syncRules.ts'
+import type { AnswerResult, OnboardResult, RepoEntry } from '../lib/syncRules.ts'
 
 const LIST = requirements('marge-watson')
 const ID = '6f1d2c8e-0b7a-4c55-9d1e-2a9b3f4c5d6e'
@@ -280,4 +280,62 @@ test('answerProblem rejects added and not_added with no base commit or no check 
   assert.match(answerProblem(result({ baseSha: null }), LIST)!, /base commit/)
   assert.match(answerProblem(notAdded({ baseSha: null }), LIST)!, /base commit/)
   assert.match(answerProblem(result({ checkedAt: null }), LIST)!, /check time/)
+})
+
+const RUN = '98093cbb-16c0-43a9-b026-cc9b1d91c47a'
+const ANSWER = { id: ID, runId: RUN, design: '014-recorded-shows', pr: 2, text: 'The model is at s3://b/v.bin', author: { name: 'Brian', email: 'b@example.com' }, sentAt: '2026-12-03T16:41:20.000Z' }
+
+test('readOwnerAnswers reads a missing list as no answers', () => {
+  const logs: string[] = []
+  assert.deepEqual(readOwnerAnswers({ onboardRequests: [] }, (m) => logs.push(m)), [])
+  assert.deepEqual(logs, [])
+})
+
+test('readOwnerAnswers returns the valid answers in order and logs the rest', () => {
+  const logs: string[] = []
+  const bad = [
+    { ...ANSWER, id: ID.toUpperCase() },
+    { ...ANSWER, runId: 'run' },
+    { ...ANSWER, design: '14-short' },
+    { ...ANSWER, pr: 0 },
+    { ...ANSWER, pr: 1.5 },
+    { ...ANSWER, text: '' },
+    { ...ANSWER, text: 'x'.repeat(16001) },
+    { ...ANSWER, author: { name: '', email: 'b@example.com' } },
+    { ...ANSWER, author: { name: 'Brian', email: 'e'.repeat(201) } },
+    { ...ANSWER, author: null },
+    { ...ANSWER, sentAt: '2026-12-03 16:41' },
+    null,
+  ]
+  const other = { ...ANSWER, id: '7a1d2c8e-0b7a-4c55-9d1e-2a9b3f4c5d6e', text: 'x'.repeat(16000) }
+  assert.deepEqual(readOwnerAnswers({ onboardRequests: [], ownerAnswers: [ANSWER, ...bad, { ...other, extra: 1 }] }, (m) => logs.push(m)), [ANSWER, other])
+  assert.equal(logs.length, bad.length)
+})
+
+test('readOwnerAnswers logs a list that is not a list and reads it as none', () => {
+  const logs: string[] = []
+  assert.deepEqual(readOwnerAnswers({ onboardRequests: [], ownerAnswers: {} }, (m) => logs.push(m)), [])
+  assert.equal(logs.length, 1)
+})
+
+const COMMITTED: AnswerResult = { id: ID, outcome: 'committed', branch: 'factory/014-recorded-shows/pr-2', commitSha: 'a'.repeat(40), committedAt: '2026-12-03T16:42:00.000Z' }
+const NOT_WAITING: AnswerResult = { id: ID, outcome: 'not_waiting', branch: null, commitSha: null, committedAt: null }
+
+test('answerResultProblem accepts a committed and a not_waiting result', () => {
+  assert.equal(answerResultProblem(COMMITTED), null)
+  assert.equal(answerResultProblem(NOT_WAITING), null)
+})
+
+test('answerResultProblem rejects results the report server would refuse', () => {
+  const bad = [
+    { ...COMMITTED, id: 'x' },
+    { ...COMMITTED, branch: '' },
+    { ...COMMITTED, branch: 'b'.repeat(201) },
+    { ...COMMITTED, commitSha: 'a'.repeat(7) },
+    { ...COMMITTED, commitSha: 'A'.repeat(40) },
+    { ...COMMITTED, committedAt: '2026-12-03T16:42:00+01:00' },
+    { ...NOT_WAITING, branch: 'b' },
+    { ...COMMITTED, outcome: 'other' },
+  ] as AnswerResult[]
+  for (const result of bad) assert.notEqual(answerResultProblem(result), null, JSON.stringify(result))
 })

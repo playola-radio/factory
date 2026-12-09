@@ -98,12 +98,28 @@ test('a repo the watcher paused is stopped, with the exit code and the first pro
   assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; paused, will retry automatically. Check failed: npm test'])
 })
 
-test('an owner blocker on a paused repo needs you, with the Answers.md path first; other exits stay stopped', () => {
+test('an owner blocker on a paused repo needs you, pointing at marge or the PR branch, never the base; other exits stay stopped', () => {
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
   const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
   const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
-  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, commit factory/ready/${CLAIM.design}/Answers.md on ${CLAIM.base} saying what was done: needs owner: the voice model file`])
-  assert.equal(snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds[0].status, 'stopped')
+  assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for b1): needs owner: the voice model file`])
+  assert.deepEqual(needs.ownerBlocker, { design: CLAIM.design, pr: 1 })
+  const [stopped] = snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds
+  assert.equal(stopped.status, 'stopped')
+  assert.equal('ownerBlocker' in stopped, false)
+})
+
+test('the owner blocker names the current PR of the plan', () => {
+  const blocked = report(2, { state: 'needs attention', implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: a key'] } })
+  const [build] = snapshot([watched({ exitCode: 2 }, { 1: MERGED_1, 2: blocked })], [], NOW).builds
+  assert.deepEqual(build.ownerBlocker, { design: CLAIM.design, pr: 2 })
+})
+
+test('only a build parked on an owner blocker carries one', () => {
+  const waiting = [event('pr waiting on owner', '2026-11-21T18:34:04.801Z', 2)]
+  const [reviewed] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], waiting, NOW).builds
+  assert.equal(reviewed.status, 'needs_you')
+  assert.equal('ownerBlocker' in reviewed, false)
 })
 
 test('a review fix that failed stays at the reviewers stage', () => {

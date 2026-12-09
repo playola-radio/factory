@@ -14,7 +14,8 @@ import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
 import type { RepoConfig } from '../lib/watch.ts'
-import type { OnboardRequest, OnboardResult, RepoEntry } from '../lib/syncRules.ts'
+import type { OwnerAnswerer } from '../lib/ownerAnswers.ts'
+import type { AnswerResult, OnboardRequest, OnboardResult, OwnerAnswer, RepoEntry } from '../lib/syncRules.ts'
 
 const RUN = '98093cbb-16c0-43a9-b026-cc9b1d91c47a'
 const START = Date.parse('2026-11-23T12:00:00.000Z')
@@ -26,13 +27,13 @@ interface Push {
   at: number
   url: string
   token: string
-  body: { catalog: { requirements?: unknown }; snapshot: { builds: { runId: string }[]; counts: unknown; repos?: unknown }; events: Record<string, unknown>[]; artifacts: Record<string, unknown>[]; onboardResults?: { id: string }[] }
+  body: { catalog: { requirements?: unknown }; snapshot: { builds: { runId: string }[]; counts: unknown; repos?: unknown }; events: Record<string, unknown>[]; artifacts: Record<string, unknown>[]; onboardResults?: { id: string }[]; answerResults?: AnswerResult[] }
 }
 
 interface Onboarding { requirements: Requirement[]; repos: RepoEntry[]; answers: OnboardResult[] }
 
 // Runs the loop on a fake clock: each sleep moves the clock on, and `during` can change the world at a given second.
-async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?: (push: number) => number | Error | { status: number; reply: unknown }; onboarding?: () => Onboarding | null; received?: (requests: OnboardRequest[]) => void; delivered?: (ids: string[]) => void; store?: Store; repos?: () => WatchedRepo[]; during?: Record<number, () => void> } = {}) {
+async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?: (push: number) => number | Error | { status: number; reply: unknown }; onboarding?: () => Onboarding | null; received?: (requests: OnboardRequest[]) => void; delivered?: (ids: string[]) => void; answerer?: OwnerAnswerer; store?: Store; repos?: () => WatchedRepo[]; during?: Record<number, () => void> } = {}) {
   const store = options.store ?? diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
   let clock = START
   const pushes: Push[] = []
@@ -52,6 +53,7 @@ async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?
     onboarding: options.onboarding ?? (() => null),
     received: options.received ?? (() => {}),
     delivered: options.delivered ?? (() => {}),
+    answerer: options.answerer ?? null,
     now: () => new Date(clock),
     sleep: async (ms) => {
       clock += ms
@@ -348,6 +350,7 @@ test('previewBody is the push body with no events or artifacts, and posts and de
     onboarding: onboarding([answer(1)]),
     received: () => { calls++ },
     delivered: () => { calls++ },
+    answerer: null,
     now: () => new Date(START),
     sleep: async () => {},
     log: () => {},
@@ -380,6 +383,67 @@ test('real effects notice new check results and answers, and see a repo added to
   assert.equal(effects.repos().length, 1)
 })
 
+
+const committed = (index: number): AnswerResult => ({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, outcome: 'committed', branch: 'factory/001-first/pr-1', commitSha: 'a'.repeat(40), committedAt: '2026-12-03T16:42:00.000Z' })
+const OWNER_ANSWER: OwnerAnswer = { id: '6f1d2c8e-0b7a-4c55-9d1e-2a9b3f4c5d6e', runId: RUN, design: '001-first', pr: 1, text: 'done', author: { name: 'Brian', email: 'b@example.com' }, sentAt: '2026-12-03T16:41:20.000Z' }
+
+// Results stay until delivered, like the real answerer.
+function fakeAnswerer(waiting: AnswerResult[] = []) {
+  let results = [...waiting]
+  const received: OwnerAnswer[][] = []
+  const delivered: string[][] = []
+  const answerer: OwnerAnswerer = {
+    receive: (answers) => void received.push(answers),
+    results: () => results,
+    delivered: (ids) => {
+      delivered.push(ids)
+      results = results.filter((result) => !ids.includes(result.id))
+    },
+  }
+  return { answerer, received, delivered }
+}
+
+test('answer results go on a push until one that carries them succeeds', async () => {
+  const fake = fakeAnswerer([committed(1)])
+  const { pushes } = await run({ seconds: 125, answerer: fake.answerer, status: (push) => (push === 1 ? 500 : 204) })
+  assert.deepEqual(pushes.map((push) => push.body.answerResults), [[committed(1)], [committed(1)], undefined])
+  assert.deepEqual(fake.delivered, [[committed(1).id]])
+})
+
+test('with no answer results answerResults is left out', async () => {
+  const [push] = (await run({ answerer: fakeAnswerer().answerer })).pushes
+  assert.equal('answerResults' in push.body, false)
+})
+
+test('25 answer results go 20 on the first push and the other 5 on the next poll', async () => {
+  const fake = fakeAnswerer(Array.from({ length: 25 }, (_, index) => committed(index + 1)))
+  const { pushes } = await run({ seconds: 9, answerer: fake.answerer })
+  assert.deepEqual(pushes.map((push) => [push.at, push.body.answerResults?.length]), [[0, 20], [5, 5]])
+})
+
+test('an answer result the report server would refuse is delivered once, logged and never sent', async () => {
+  const bad = { ...committed(2), commitSha: 'abc' }
+  const fake = fakeAnswerer([committed(1), bad])
+  const { pushes, logs } = await run({ answerer: fake.answerer })
+  assert.deepEqual(pushes[0].body.answerResults?.map((item) => item.id), [committed(1).id])
+  assert.deepEqual(fake.delivered, [[bad.id], [committed(1).id]])
+  assert.match(logs.join('\n'), /Not sending the result of owner answer/)
+})
+
+test("a 200 hands the owner's answers over; a reply without them hands over none", async () => {
+  const fake = fakeAnswerer()
+  await run({ answerer: fake.answerer, status: (push) => ({ status: 200, reply: push === 1 ? { onboardRequests: [], ownerAnswers: [OWNER_ANSWER, { id: 'bad' }] } : { onboardRequests: [] } }), seconds: 65 })
+  assert.deepEqual(fake.received, [[OWNER_ANSWER], []])
+})
+
+test('real effects notice a new answer result', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-'))
+  const fake = fakeAnswerer()
+  const effects = realSyncEffects(home, diskStore(home), [], new Map(), async () => {}, () => {}, undefined, fake.answerer)
+  const before = effects.signature()
+  fake.answerer.results().push(committed(1))
+  assert.notEqual(effects.signature(), before)
+})
 
 test('two clones of one repo are checked once, on the first one\'s base', () => {
   const clones = ['OWNER/app', 'owner/app'].map((name) => {

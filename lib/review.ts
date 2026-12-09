@@ -37,7 +37,7 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
       worktree,
       renderPrompt('review-fix', {
         ...designValues(readDesign(worktree, claim.design.slice(0, 3))),
-        owner_answers: ownerAnswersValue(workshop.ownerAnswers(claim.design)),
+        owner_answers: ownerAnswersValue(workshop.ownerAnswers(claim.design, worktree)),
         pr_number: String(pr.number),
         pr_title: pr.title,
         pr_url: url,

@@ -17,11 +17,13 @@ import { realGithubDeps } from '../lib/github.ts'
 import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
 import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
+import { createOwnerAnswerer } from '../lib/ownerAnswers.ts'
+import type { OwnerAnswerer } from '../lib/ownerAnswers.ts'
 import type { Onboarder } from '../lib/onboard.ts'
 import { requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
-import { baseView, realWorkshop } from '../lib/workshop.ts'
+import { baseView, pushBranch, realWorkshop } from '../lib/workshop.ts'
 import { designValues, renderPrompt } from '../lib/prompts.ts'
 import { designStatuses } from '../lib/readiness.ts'
 import { readRepoConfig } from '../lib/repoConfig.ts'
@@ -213,8 +215,11 @@ async function main() {
     let source: OnboardingSource | undefined
     let checker: Promise<void> = Promise.resolve()
     let onboarder: Onboarder | undefined
+    let answerer: OwnerAnswerer | undefined
+    const store = diskStore(HOME)
     if (reporting) {
-      const bot = readSettings(HOME).githubActor.login
+      const { githubActor } = readSettings(HOME)
+      const bot = githubActor.login
       const github = realGithubDeps(bot)
       const results = fileResultStore(path.join(HOME, 'repo-checks.json'))
       onboarder = createOnboarder({
@@ -232,9 +237,20 @@ async function main() {
         log: effects.log,
       })
       source = { list: requirements(bot), results, onboarder }
+      // Shares the watcher's pause map and repo list, so a committed answer un-pauses the repo it is for.
+      answerer = createOwnerAnswerer({
+        store,
+        repos: config.repos,
+        paused,
+        repoIdOf: repoIdOfClone,
+        isAlive,
+        committer: { name: githubActor.name, email: githubActor.email },
+        push: (worktree, repoId, branch) => pushBranch(worktree, repoId, branch, githubActor, 120_000),
+        log: effects.log,
+      })
       checker = checkLoop({ watched: () => watchedRepos(config.repos, effects.log), github, store: results, bot, now: () => new Date(), sleep: effects.sleep, log: effects.log }, stop).catch((error) => effects.log(`Stopped checking repos: ${error.message}`))
     }
-    const sender = realSyncEffects(HOME, diskStore(HOME), config.repos, paused, effects.sleep, effects.log, source)
+    const sender = realSyncEffects(HOME, store, config.repos, paused, effects.sleep, effects.log, source, answerer)
     await Promise.all([
       watch(config, effects, stop, paused),
       syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to the report server: ${error.message}`)),
