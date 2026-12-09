@@ -118,6 +118,8 @@ export interface PrReport {
   state: 'implemented' | 'needs attention'
   number: number
   attempts: number
+  // Hash of the owner's Answers.md the implementer saw on this attempt; null when there was none.
+  answersHash?: string | null
   branch: string
   worktree: string
   commits: string[]
