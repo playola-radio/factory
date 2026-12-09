@@ -40,7 +40,7 @@ Whatever blocked the earlier run may have been cleared since; the repo's rules m
 The factory does what comes next.
 
 If a step still needs something only the owner can supply (a file, value or decision not reachable from this machine or any repo it can read, or an out-of-band setting or secret), finish everything else, commit it, and report that blocker starting with exactly `needs owner:` followed by exactly what is needed and how the owner can provide it.
-The owner answers by committing `Answers.md` in this design's folder on `{{base}}`; never ask them to put a secret there (secrets go out of band, and the owner then commits a short confirmation).
+The owner answers on marge (the report server), and the factory commits the answer to `Answers.md` in this design's folder on this PR's branch, `{{branch}}` (the owner may also commit it there by hand); never ask them to put a secret in an answer (secrets go out of band, and the owner then answers with a short confirmation).
 If a step still needs anything else you do not have, finish everything else, commit it, and list that step under `blockers` with exactly what you tried and what happened.
 
 Return: `status` (`done` only when every change and test in the section is committed and every check passes, else `blocked`), a `summary` of the whole PR as it now stands and anything the reviewer should look at, `checks` (each command that has to pass and that you ran last, and whether it did.

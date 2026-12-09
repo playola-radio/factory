@@ -36,7 +36,7 @@ which it logs and resends a minute later. The contract's other answers are:
 
 | Status | Body | When |
 |---|---|---|
-| 200 | `{ "onboardRequests": [ … ] }` | Instead of `204`, when people asked to add repos. Stored exactly as for `204`. See "Repo requirements". |
+| 200 | `{ "onboardRequests": [ … ], "ownerAnswers": [ … ] }` | Instead of `204`, when people asked to add repos or answered a build that needs them. Stored exactly as for `204`. `onboardRequests` must always be there (an empty list when there are none); a missing `ownerAnswers` means none. See "Repo requirements" and "Owner answers". |
 | 401 | `{ "error": "unauthorized" }` | The header is missing or wrong, or the server has no token set. Check it before reading the body, comparing digests in constant time. |
 | 400 | `{ "error": "invalid_sync" }` | The body is not a JSON object or breaks a rule below. Store nothing. |
 | 413 | `{ "error": "invalid_sync" }` | The body is over 5 MB. Store nothing. |
@@ -48,7 +48,7 @@ keeps refusing one event gets nothing after it.
 ### Delivery
 
 - The factory checks for news every 5 seconds. It pushes when its event log has grown, a watched repo was paused or
-  un-paused, or its repo checks (`repo-checks.json`) or add answers (`onboard.json`) changed, and otherwise 60 seconds after the last accepted push (the heartbeat). A saved change to a build that
+  un-paused, or its repo checks (`repo-checks.json`), add answers (`onboard.json`) or owner-answer results changed, and otherwise 60 seconds after the last accepted push (the heartbeat). A saved change to a build that
   adds no event goes with the next push.
 - Each push is built from a full read of the factory's state at that moment, and nothing is sent if that read fails.
   A resend carries the latest state, never a stored copy.
@@ -116,7 +116,7 @@ keeps refusing one event gets nothing after it.
 }
 ```
 
-`catalog`, `snapshot`, `events` and `artifacts` are always present; `onboardResults` is sent only when an add answer is waiting. A push with nothing new has `"events": []` and `"artifacts": []`. A server should
+`catalog`, `snapshot`, `events` and `artifacts` are always present; `onboardResults` is sent only when an add answer is waiting, and `answerResults` only when an owner-answer result is waiting. A push with nothing new has `"events": []` and `"artifacts": []`. A server should
 allow fields it does not know, since the factory may add some.
 
 **A UTC time** below is an ISO 8601 date-time ending `Z`, matching
@@ -158,6 +158,7 @@ claimed has no entry), then one per design finished in the last 24 hours, newest
 | `.pr.position`, `.pr.total` | integers, `1 ≤ position ≤ total` | "PR 2 of 3" of the design's plan: the first PR not merged yet, or the last one. For a finished design both are the highest PR its events name (1 when they name none). |
 | `.pr.number`, `.pr.url` | integer and `https://` string, or both `null` | The GitHub pull request, once opened. Both `null` on a finished design. |
 | `.lastEventAt` | UTC time | This build's latest event, or when it was claimed if it has none. On a finished design, when it finished. |
+| `.ownerBlocker` | optional `{ "design", "pr" }` | Present only while the build is `needs_you` because its current PR is parked on an owner blocker; left out otherwise (including "Reviews answered"). `design` is the design folder's name (`^\d{3}-[A-Za-z0-9._-]{1,116}$`), `pr` the PR's number in the plan. It is what an owner answer is sent for; see "Owner answers". |
 
 `snapshot.counts` adds up the designs across watched repos, read from each repo's checkout of its base branch:
 
@@ -174,7 +175,7 @@ The first that applies:
 | Status | When |
 |---|---|
 | `done` | The design finished in the last 24 hours. |
-| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason names the `Answers.md` to commit. |
+| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason says to answer on marge (or commit `Answers.md` on the PR's branch), and the build carries `ownerBlocker`. |
 | `stopped` | The watcher paused the repo because its build exited non-zero. |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more. |
@@ -265,5 +266,36 @@ Answer `200` with `{ "onboardRequests": [ { "id", "repo", "greptileInstalled" } 
 
 An answer is resent on every push until a push carrying it gets `200` or `204`, so the server must ignore an answer it
 already stored. The factory keeps answers for 7 days.
+
+## Owner answers
+
+A build parked on an owner blocker carries `ownerBlocker` (see "Snapshot"). The owner's answer to it comes back in a
+`200`'s `ownerAnswers`, each `{ "id", "runId", "design", "pr", "text", "author": { "name", "email" }, "sentAt" }`
+(`id` and `runId` UUIDs, `pr` a whole number of at least 1, `text` 1–16,000 characters, `author.name` 1–100 and
+`author.email` 1–200, `sentAt` a UTC time). List an answer on every reply until its result arrives or it is 15 minutes
+old. The factory logs and ignores an answer it does not understand. `lib/ownerAnswers.ts` is how an answer is handled.
+
+The factory takes an answer only when that run's repo is paused with exit code 2, its claim is for that `design`, the
+first PR not merged is `pr` and needs attention with an owner blocker, its worktree is there and no build is running.
+It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (never the base branch):
+
+```
+<blank line if the file is not empty>
+## Answer from <author.name> — <sentAt>
+<!-- marge-answer: <id> -->
+
+<text>
+```
+
+commits only that file (author: the person who answered; committer: the factory's GitHub account), pushes the branch
+(even before its pull request is open) and un-pauses the repo, so the watcher retries it on its next poll. An answer
+whose marker is already in the file is not appended again; the branch is still pushed. A failed commit or push is
+logged and reported as nothing, so the answer is retried when it is sent again.
+
+- **`answerResults`**: at most 20 per push, unique `id`s, each one of
+  `{ "id", "outcome": "committed", "branch", "commitSha", "committedAt" }` (`branch` 1–200 characters, `commitSha` 40
+  lower-case hex, `committedAt` a UTC time) or `{ "id", "outcome": "not_waiting", "branch": null, "commitSha": null,
+  "committedAt": null }` when the build was not parked on that blocker. Results are kept in memory and resent until a
+  push carrying them gets `200` or `204`; the server keeps the first result for an answer.
 
 `factory sync-preview` prints the body the next push would carry, with `events` and `artifacts` left empty, without sending it.
