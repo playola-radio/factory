@@ -148,6 +148,11 @@ const schema = (name: string) => path.join(import.meta.dirname, '..', 'schemas',
 
 const POLL_MS = 2 * 60 * 1000
 
+// Pushes a branch as the factory's GitHub account, whatever credentials the clone itself was set up with.
+export function pushBranch(worktree: string, repoId: string, branch: string, actor: GithubActor, timeoutMs?: number): void {
+  execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], { cwd: worktree, encoding: 'utf8', env: { ...process.env, GH_TOKEN: actorToken(actor) }, timeout: timeoutMs })
+}
+
 function actorToken({ login }: GithubActor): string {
   try {
     return execFileSync('gh', ['auth', 'token', '--user', login], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -374,9 +379,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       }
       return published
     },
-    push(worktree, branch) {
-      execFileSync('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', `https://github.com/${repoId}.git`, branch], asActor(worktree))
-    },
+    push: (worktree, branch) => pushBranch(worktree, repoId, branch, actor),
     pullRequestState(number) {
       const [owner, name] = repoId.split('/')
       const pr = JSON.parse(ghRead('api', 'graphql', '-f', `query=${STATE_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`)).data.repository.pullRequest
