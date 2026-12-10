@@ -174,8 +174,8 @@ The first that applies:
 | Status | When |
 |---|---|
 | `done` | The design finished in the last 24 hours. |
-| `needs_you` | The watcher paused the repo with exit code 2 and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason names the `Answers.md` to commit. |
-| `stopped` | The watcher paused the repo because its build exited non-zero. |
+| `needs_you` | The watcher paused the repo with exit code 2, no build is running on it, and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason names the `Answers.md` to commit. |
+| `stopped` | The watcher paused the repo because its build exited non-zero, and no build is running on it now (a live process holding its `build.pid` lock, such as a `factory build` started by hand during the cooldown, means one is). |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more. |
 | `running` | Anything else. |

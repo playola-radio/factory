@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { abandon, acquireLock, finish, LowDiskError, repoIdFromRemote, startOrResume } from '../lib/build.ts'
+import { abandon, acquireLock, finish, lockHeld, LowDiskError, repoIdFromRemote, startOrResume } from '../lib/build.ts'
 import type { World } from '../lib/build.ts'
 import { readDesign } from '../lib/design.ts'
 import { runGate } from '../lib/gate.ts'
@@ -1872,4 +1872,15 @@ test('acquireLock takes over a stale lock whose process is gone', () => {
   fs.writeFileSync(lock, '424242')
   acquireLock(lock, 'owner/app', () => false)
   assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid))
+})
+
+test('lockHeld is true only while the process named in the lock is alive', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-lock-'))
+  const lock = path.join(dir, 'build.pid')
+  assert.equal(lockHeld(lock), false)
+  assert.equal(fs.existsSync(lock), false)
+  fs.writeFileSync(lock, String(process.pid))
+  assert.equal(lockHeld(lock), true)
+  fs.writeFileSync(lock, String(spawnSync('true').pid))
+  assert.equal(lockHeld(lock), false)
 })
