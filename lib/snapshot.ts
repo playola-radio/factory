@@ -20,6 +20,8 @@ export interface WatchedRepo {
   report: (number: number) => PrReport | null
   // Set when the watcher paused this repo because its build exited non-zero.
   exitCode: number | null
+  // A live process holds the repo's build lock right now.
+  building: boolean
   counts: Counts
 }
 
@@ -84,12 +86,14 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const stage = stageAfter(latest?.type)
   const lastEventAt = run.at(-1)?.at ?? claim.startedAt
   const quietFor = now.getTime() - Date.parse(lastEventAt)
-  const blocker = repo.exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
+  // A build started while the watcher waits out its cooldown has moved past the exit that paused the repo.
+  const exitCode = repo.building ? null : repo.exitCode
+  const blocker = exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
   const [status, reason]: [Build['status'], string] =
     blocker
       ? ['needs_you', `Needs you — once it is handled, commit factory/ready/${claim.design}/Answers.md on ${claim.base} saying what was done: ${blocker}`]
-      : repo.exitCode !== null
-      ? ['stopped', `factory build exited ${repo.exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
+      : exitCode !== null
+      ? ['stopped', `factory build exited ${exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
         : quietFor >= QUIET_MS

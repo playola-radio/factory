@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 import { DEFAULT_MODEL, OTHER_VENDOR, runAgent } from '../lib/agents.ts'
 import { readDesign } from '../lib/design.ts'
 import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
-import { abandon, acquireLock, finish, realWorld, startOrResume } from '../lib/build.ts'
+import { abandon, acquireLock, finish, isAlive, realWorld, startOrResume } from '../lib/build.ts'
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
@@ -59,15 +59,6 @@ const USAGE = `Usage:
 
 const HOME = process.env.FACTORY_HOME || path.join(os.homedir(), '.factory')
 const SCHEMAS_DIR = path.join(import.meta.dirname, '..', 'schemas')
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 async function finalize(repoArg: string, numberArg: string | undefined, options: Record<string, string | undefined>) {
   const repo = path.resolve(repoArg)

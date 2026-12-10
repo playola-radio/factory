@@ -116,6 +116,27 @@ export function finish(world: World): void {
 
 const git = (repo: string, ...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
 
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Whether a live process holds the build lock at lockPath.
+export function lockHeld(lockPath: string): boolean {
+  let pid: number
+  try {
+    pid = Number(fs.readFileSync(lockPath, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+  return pid > 0 && isAlive(pid)
+}
+
 // Takes the per-repo build lock atomically: creates build.pid with O_EXCL so it never overwrites a lock a live
 // build still holds (that build and this one would otherwise run agents in the same worktrees and clobber each
 // other). A lock left by a dead process is stale and gets taken over. Throws if another build is alive.

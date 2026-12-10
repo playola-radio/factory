@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { repoIdFromRemote } from './build.ts'
+import { lockHeld, repoIdFromRemote } from './build.ts'
 import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from './snapshot.ts'
 import { derivedUuid, legacyRunId } from './store.ts'
@@ -276,11 +276,13 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
       repos.map((repo) => {
         const id = repoIdOfClone(repo.path)
         const claim = store.claimFor(id)
+        const worktrees = path.join(home, 'worktrees', id.replaceAll('/', '__'))
         return {
           claim,
           report: (number) => store.prReport(id, number),
           exitCode: paused.get(repo.path)?.code ?? null,
-          counts: countDesigns(path.join(home, 'worktrees', id.replaceAll('/', '__'), 'base'), claim?.design),
+          building: lockHeld(path.join(worktrees, 'build.pid')),
+          counts: countDesigns(path.join(worktrees, 'base'), claim?.design),
         }
       }),
     post: async (url, token, body) => {

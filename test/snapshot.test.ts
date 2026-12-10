@@ -28,7 +28,7 @@ function report(number: number, extra: Partial<PrReport> = {}): PrReport {
 }
 
 function watched(extra: Partial<WatchedRepo> = {}, reports: Record<number, PrReport> = {}): WatchedRepo {
-  return { claim: CLAIM, report: (number) => reports[number] ?? null, exitCode: null, counts: NO_COUNTS, ...extra }
+  return { claim: CLAIM, report: (number) => reports[number] ?? null, exitCode: null, building: false, counts: NO_COUNTS, ...extra }
 }
 
 const MERGED_1 = report(1, { pullRequest: { number: 811, url: 'https://github.com/playola-radio/playola/pull/811' }, review: { state: 'merged', rounds: [], answered: [], problems: [] } })
@@ -104,6 +104,23 @@ test('an owner blocker on a paused repo needs you, with the Answers.md path firs
   const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
   assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, commit factory/ready/${CLAIM.design}/Answers.md on ${CLAIM.base} saying what was done: needs owner: the voice model file`])
   assert.equal(snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds[0].status, 'stopped')
+})
+
+test('a build running on a paused repo shows its stage, not the exit that paused it', () => {
+  const events = [event('pr needs attention', '2026-11-21T18:20:00.000Z', 1), event('pr implemented', '2026-11-21T18:35:00.000Z', 1)]
+  const [build] = snapshot([watched({ exitCode: 2, building: true }, { 1: report(1) })], events, NOW).builds
+  assert.deepEqual([build.status, build.currentStage, build.reason], ['running', 1, 'In the review gate.'])
+})
+
+test('a build running on a paused repo is not held as needing you by the owner blocker it is answering', () => {
+  const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
+  const blocked = report(1, { state: 'needs attention', implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
+  assert.equal(snapshot([watched({ exitCode: 2, building: true }, { 1: blocked })], events, NOW).builds[0].status, 'running')
+})
+
+test('a paused repo whose report moved on but has no build running is still stopped', () => {
+  const events = [event('pr implemented', '2026-11-21T18:35:00.000Z', 1)]
+  assert.equal(snapshot([watched({ exitCode: 2 }, { 1: report(1) })], events, NOW).builds[0].status, 'stopped')
 })
 
 test('a review fix that failed stays at the reviewers stage', () => {

@@ -42,7 +42,7 @@ async function run(options: { env?: NodeJS.ProcessEnv; seconds?: number; status?
   const effects: SyncEffects = {
     store,
     signature: () => String(store.eventLog().length),
-    repos: options.repos ?? (() => [{ claim: CLAIM, report: () => null, exitCode: null, counts: { upNext: 0, planNotFinished: 0, done: 0 } }]),
+    repos: options.repos ?? (() => [{ claim: CLAIM, report: () => null, exitCode: null, building: false, counts: { upNext: 0, planNotFinished: 0, done: 0 } }]),
     post: async (url, token, body) => {
       pushes.push({ at: (clock - START) / 1000, url, token, body: JSON.parse(body) })
       const status = options.status?.(pushes.length) ?? 204
