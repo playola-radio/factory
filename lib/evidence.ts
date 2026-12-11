@@ -157,8 +157,10 @@ export function publishEvidenceFiles(dir: string, post: EvidencePost): Published
   const { files } = manifest
   if (files.length === 0 && manifest.interface.length === 0) return null
   const posted = post(comment(manifest), files.map(({ file }) => path.join(dir, file)))
-  // Only the files' section: an interface example may itself hold an attachment address.
-  const urls = posted.body.split(INTERFACE_SECTION)[0].match(HOSTED) ?? []
+  // Only the files' section, since an interface example may hold an attachment address. The factory's interface heading
+  // is the last line like it: a caption may repeat it, but an example's JSON cannot.
+  const parts = posted.body.split(INTERFACE_SECTION)
+  const urls = (manifest.interface.length > 0 ? parts.slice(0, -1) : parts).join('').match(HOSTED) ?? []
   if (urls.length !== files.length) {
     throw new Error(`GitHub hosted ${urls.length} of the ${files.length} evidence files posted in ${posted.url}.`)
   }

@@ -268,6 +268,15 @@ test('an attachment address inside an interface example is not taken for an uplo
   assert.deepEqual(published?.files.map((file) => file.url), ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2'])
 })
 
+test('a caption holding the interface heading does not hide the uploaded files', () => {
+  const github = fakeGitHub()
+  const files = [{ ...MANIFEST.files[0], caption: 'Before\n## Interface changes\nAfter' }, MANIFEST.files[1]]
+  const hosted = ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2']
+  assert.deepEqual(publishEvidenceFiles(scratch({ files }, ['demo.mp4', 'shots/empty.png']), github.post)?.files.map((file) => file.url), hosted)
+  const mixed = publishEvidenceFiles(scratch({ files, interface: [REGISTER_INTRO] }, ['demo.mp4', 'shots/empty.png']), github.post)
+  assert.deepEqual(mixed?.files.map((file) => file.url), hosted)
+})
+
 test('the evidence stamp changes when an interface-only manifest changes', () => {
   const dir = scratch({ interface: [REGISTER_INTRO] })
   const before = evidenceStampOf(dir)
