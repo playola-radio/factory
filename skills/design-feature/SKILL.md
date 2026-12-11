@@ -58,7 +58,7 @@ Every screen is drawn or described in each state it can be reached in: **a brand
 Check every screen against the code, and write down what you checked:
 
 1. **Consistency** with existing navigation, naming, components and endpoint shapes.
-2. **Completeness:** whatever can be created can be edited and removed; no dead ends; every state in step 4 is covered.
+2. **Completeness:** whatever can be created can be edited and removed; no dead ends; every state in step 4 is covered; and every screen is actually reachable — open the current navigation code (coordinator/container) and confirm the entry point each screen's "how it is reached" names really exists today. A path the design calls "as today" that the code no longer has is not an assumption to carry; it is an entry point the plan must add, or a decision for the owner.
 3. **Fewer screens and inputs:** anything the system already knows is prefilled, never asked.
 4. **One source of truth** for every changeable value; nothing copied.
 5. **Fewest fields**, and what will hurt when the model is extended.
@@ -80,7 +80,7 @@ Export every approved frame as PNG into `screenshots/` (pencil `Export`, absolut
 
 Read the code the design builds on, then write `ImplementationPlan.md` with the owner. Anything the design does not settle is a question for the owner (option A, option B, recommendation), and the answer goes into the design files, not only the plan.
 
-Cut the work into PRs built in order. Each leaves the app building with tests passing and can be reviewed on its own. Avoid tiny PRs: every PR costs a paid review, and one PR for a small design is fine. The plan adds nothing the design does not ask for. It names the base branch and any repo bookkeeping the PR must do. A PR that makes the app call an outside service (an LLM, a GitHub App, another company's API) also lists, in its changes, a local demo stand-in for it wired into `make demo-env` and documented in `factory/DEMO.md`, so the demo can turn the feature on.
+Cut the work into PRs built in order. Each leaves the app building with tests passing, can be reviewed on its own, and is demo-able on its own: once it and the PRs before it are merged, every screen and "Done when" item it delivers can be reached and exercised through the app's live navigation in `make demo-env`. If a screen's normal entry point does not exist yet on the base, or lands in a later PR, the PR that builds the screen also adds a reachable entry point to it (interim if needed), so a feature is never built before it can be reached. Avoid tiny PRs: every PR costs a paid review, and one PR for a small design is fine. The plan adds nothing the design does not ask for. It names the base branch and any repo bookkeeping the PR must do. A PR that makes the app call an outside service (an LLM, a GitHub App, another company's API) also lists, in its changes, a local demo stand-in for it wired into `make demo-env` and documented in `factory/DEMO.md`, so the demo can turn the feature on.
 
 The factory reads the PRs back out of this file, so keep the layout exactly:
 
