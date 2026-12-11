@@ -251,3 +251,26 @@ test('a fence inside an example does not end the block it is shown in', () => {
   publishEvidenceFiles(scratch({ interface: [{ ...REGISTER_INTRO, response: { text: '```' } }] }), github.post)
   assert.match(github.posts[0].body, /Response 201:\n\n````json\n\{\n {2}"text": "```"\n\}\n````$/)
 })
+
+test('an attachment address inside an interface example is not taken for an uploaded file', () => {
+  const github = fakeGitHub()
+  const hosted = 'https://github.com/user-attachments/assets/0c1f2b9e-1111-2222-3333-444455556666'
+  const change = { ...REGISTER_INTRO, response: { url: hosted } }
+  assert.deepEqual(publishEvidenceFiles(scratch({ interface: [change] }), github.post), { comment: COMMENT_URL, files: [] })
+  const published = publishEvidenceFiles(scratch({ ...MANIFEST, interface: [change] }, ['demo.mp4', 'shots/empty.png']), github.post)
+  assert.deepEqual(published?.files.map((file) => file.url), ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2'])
+})
+
+test('a path or purpose with stray whitespace or a line break is rejected', () => {
+  const github = fakeGitHub()
+  for (const bad of [{ path: '/v1/intros ' }, { path: '/v1/intros\n' }, { purpose: 'list\rintros' }]) {
+    assert.throws(() => publishEvidenceFiles(scratch({ interface: [{ ...REGISTER_INTRO, ...bad }] }), github.post), /one-line/)
+  }
+})
+
+test('the evidence stamp changes when an interface-only manifest changes', () => {
+  const dir = scratch({ interface: [REGISTER_INTRO] })
+  const before = evidenceStampOf(dir)
+  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ interface: [{ ...REGISTER_INTRO, status: 200 }] }))
+  assert.notEqual(evidenceStampOf(dir), before)
+})

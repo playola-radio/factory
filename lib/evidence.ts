@@ -17,6 +17,8 @@ const MAX_EXAMPLE = 3_000
 const MAX_ITEMS = 3
 const MAX_STRING = 100
 const KINDS = ['functional', 'visual']
+const INTERFACE_HEADING = '## Interface changes'
+const INTERFACE_SECTION = new RegExp(`^${INTERFACE_HEADING}$`, 'm')
 const HOSTED = /https:\/\/github\.com\/user-attachments\/(?:assets|files)\/[\w.-]+/g
 
 // Where an implementer working with `TMPDIR` set to `scratch` saves its recordings and their manifest.
@@ -80,7 +82,7 @@ function readFileEntry(manifest: string, dir: string, entry: EvidenceFile): Evid
   return { file: entry.file, kind: entry.kind, caption: entry.caption }
 }
 
-const oneLine = (value: unknown) => typeof value === 'string' && /^[^\n]+$/.test(value.trim())
+const oneLine = (value: unknown) => typeof value === 'string' && /^\S(?:[^\r\n]*\S)?$/.test(value)
 
 function readInterfaceEntry(manifest: string, entry: Record<string, unknown>): InterfaceChange {
   const wrong = (what: string) => new Error(`${manifest} has an interface entry ${what}: ${JSON.stringify(entry)}`)
@@ -143,7 +145,7 @@ function comment({ files, interface: changes }: Manifest): string {
     }
     const hidden = blocks.length - shown.length
     if (hidden > 0) shown.push(`…and ${hidden} more interface change${hidden === 1 ? '' : 's'} not shown.`)
-    sections.push(['## Interface changes', ...shown].join('\n\n'))
+    sections.push([INTERFACE_HEADING, ...shown].join('\n\n'))
   }
   return sections.join('\n\n')
 }
@@ -155,7 +157,8 @@ export function publishEvidenceFiles(dir: string, post: EvidencePost): Published
   const { files } = manifest
   if (files.length === 0 && manifest.interface.length === 0) return null
   const posted = post(comment(manifest), files.map(({ file }) => path.join(dir, file)))
-  const urls = posted.body.match(HOSTED) ?? []
+  // Only the files' section: an interface example may itself hold an attachment address.
+  const urls = posted.body.split(INTERFACE_SECTION)[0].match(HOSTED) ?? []
   if (urls.length !== files.length) {
     throw new Error(`GitHub hosted ${urls.length} of the ${files.length} evidence files posted in ${posted.url}.`)
   }

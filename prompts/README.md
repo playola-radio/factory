@@ -20,7 +20,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 - `merge-*.md` goes into `finish.md`, after the latest base branch is merged in.
 - `situation-*.md` goes into `review-fix.md`: whether the PR is open, has conflicts or is already merged.
 - `onboard-*.md` goes into `onboard-fix.md`, one per requirement the repo does not meet: agent instructions, a QA section, a demo environment and a design canvas.
-- `evidence-*.md` goes into `implement.md` as its evidence step: `screens` when the PR's plan section lists screenshots (a recording from the demo env), `no-screens` when it lists none (no recording; its interface changes instead).
+- `evidence-*.md` goes into `implement.md` and `finish.md` as their evidence step: `screens` when the PR's plan section lists screenshots (a recording from the demo env), `no-screens` when it lists none (no recording; its interface changes instead).
 - `no-delegation-*.md` goes into the reviewer prompts. The Claude one forbids skills, so it is never sent to a Claude run that writes code, which may use the skills its repo lists.
 
 The answer each prompt asks for is checked against its schema in `schemas/`.

@@ -1442,9 +1442,17 @@ test('a PR with screenshots is told to record its "Done when" items in a video f
 
 test('a PR without screenshots is told to record no video and to list its interface changes instead', async () => {
   const { prompts } = await buildPr({ design: FIRST_WITHOUT_SCREENS })
-  assert.match(prompts[0], /This PR changes no screen\. Record no video or screenshots, do not bring up the demo env for evidence, and add no demo stand-in for evidence's sake\./)
+  assert.match(prompts[0], /This PR changes no screen\.\s+Record no video or screenshots, do not bring up the demo env for evidence, and add no demo stand-in for evidence's sake\./)
   assert.match(prompts[0], /"interface"/)
   assert.doesNotMatch(prompts[0], /`functional`|ux-evidence|make demo-env|demo env does not enable this feature/)
+})
+
+test('a retried PR without screenshots is still told to record no video', async () => {
+  const { build, prompts } = await buildPr({ design: FIRST_WITHOUT_SCREENS, result: BLOCKED })
+  await build()
+  assert.match(prompts[1], /already committed/)
+  assert.match(prompts[1], /This PR changes no screen\./)
+  assert.doesNotMatch(prompts[1], /`functional`|make demo-env|demo env does not enable this feature/)
 })
 
 const NO_SCREENS = '## Evidence\n\nNo screen changes in this PR, so no evidence.'
@@ -1494,6 +1502,13 @@ else if (args[0] === 'pr' && args[1] === 'comment') {
     comments: () => (fs.existsSync(path.join(tmp, 'comments')) ? fs.readFileSync(path.join(tmp, 'comments'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string) : []),
   }
 }
+
+test('interface changes alone are posted as the evidence, with no "no evidence" note', { concurrency: false }, (t) => {
+  const change = { method: 'GET', path: '/v1/intros', purpose: 'list intros', request: null, status: 200, response: [] }
+  const { publish, comments } = evidenceSetup(t, { manifest: { interface: [change] } })
+  assert.deepEqual(publish(false), { comment: 'https://github.com/owner/app/pull/7#issuecomment-99', files: [] })
+  assert.deepEqual(comments(), ['## Interface changes\n\n**GET /v1/intros**: list intros\n\nRequest: no body\n\nResponse 200:\n\n```json\n[]\n```'])
+})
 
 const script = (publish: string, stamp = 'echo v1') => `case "$1" in stamp) ${stamp} ;; publish) ${publish} ;; esac`
 const ARTIFACT = { '.qa-artifacts/c1/result.json': 'recorded by make' }

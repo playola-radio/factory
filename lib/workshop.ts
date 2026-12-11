@@ -356,6 +356,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
           const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
           const id = /issuecomment-(\d+)/.exec(url)?.[1]
           if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
+          if (attachments.length === 0) return { url, body }
           return { url, body: ghRead('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
         })
       } catch (error) {
