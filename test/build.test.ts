@@ -1431,6 +1431,22 @@ for (const [design, changesScreens] of [[undefined, true], [FIRST_WITHOUT_SCREEN
   })
 }
 
+test('a PR with screenshots is told to record its "Done when" items in a video from the demo env', async () => {
+  const { prompts } = await buildPr()
+  assert.match(prompts[0], /`functional` case \(video\)/)
+  assert.match(prompts[0], /factory\/DEMO\.md/)
+  assert.match(prompts[0], /demo stand-in/)
+  assert.doesNotMatch(prompts[0], /changes no screen/)
+  assert.doesNotMatch(prompts[0], /"interface"/)
+})
+
+test('a PR without screenshots is told to record no video and to list its interface changes instead', async () => {
+  const { prompts } = await buildPr({ design: FIRST_WITHOUT_SCREENS })
+  assert.match(prompts[0], /This PR changes no screen\. Record no video or screenshots, do not bring up the demo env for evidence, and add no demo stand-in for evidence's sake\./)
+  assert.match(prompts[0], /"interface"/)
+  assert.doesNotMatch(prompts[0], /`functional`|ux-evidence|make demo-env|demo env does not enable this feature/)
+})
+
 const NO_SCREENS = '## Evidence\n\nNo screen changes in this PR, so no evidence.'
 const NOT_RECORDED = '## Evidence\n\nThis PR changes a screen, but no evidence was recorded.'
 const FAILED = '## Evidence publishing failed'
