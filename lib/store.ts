@@ -108,7 +108,7 @@ export interface EvidenceFile {
   caption: string
 }
 
-// The PR comment the factory posted the implementer's recordings in, and the address GitHub hosts each one at.
+// The PR comment the factory posted the implementer's evidence (recordings or interface changes) in, and the address GitHub hosts each one at.
 export interface PublishedEvidence {
   comment: string
   files: (EvidenceFile & { url: string })[]

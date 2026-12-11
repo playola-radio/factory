@@ -26,9 +26,9 @@ Whatever blocked the earlier run may have been cleared since; the repo's rules m
    Run `git log origin/{{base}}..HEAD` and read what is already built.
 2. Do what is left, and nothing outside the plan section except what step 3 asks for.
 3. {{evidence}}
-   Keep any evidence an earlier run saved in `$TMPDIR/evidence/`, and add to its manifest.
+   Keep any evidence an earlier run saved in `$TMPDIR/evidence/`, and add to or correct its manifest.
 4. Run every check the plan section and the repo's rules name again, since the branch has changed (build, the listed test suites plus the full existing suites of any shared code you changed, lint, changelog check).
-   A `make ux-evidence` case under `qa/ux/` left stale or unrecorded must be finished with `make ux-evidence CASE=<id>` until `make ux-evidence-verify` passes. It brings up a Docker + Playwright stack and can take ~20 minutes, so run it in the foreground with an explicit long timeout (up to 1_800_000 ms), never in the background. The factory's own `$TMPDIR` is too long for the tool's IPC socket, so give just this command a short scratch dir you create and delete around it — `D=$(mktemp -d /tmp/uxe.XXXXXX); TMPDIR="$D" make ux-evidence CASE=<id>; rm -rf "$D"` — not a fixed path that would pile up across builds.
+   A `make ux-evidence` case under `qa/ux/` left stale or unrecorded must be finished with `make ux-evidence CASE=<id>`, run as step 3 says, until `make ux-evidence-verify` passes.
    Fix what fails.
    Never disable a test or pass `--no-verify`.
 5. Commit everything.

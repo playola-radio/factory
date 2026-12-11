@@ -218,7 +218,14 @@ test('invalid interface entries fail before posting and say what is wrong', () =
   fails({ interface: [{ ...REGISTER_INTRO, method: 'post' }] }, /method/)
   fails({ interface: [{ ...REGISTER_INTRO, path: '' }] }, /path/)
   fails({ interface: [{ ...REGISTER_INTRO, purpose: 'two\nlines' }] }, /purpose/)
+  fails({ interface: [{ ...REGISTER_INTRO, path: '/v1/intros ' }] }, /path/)
+  fails({ interface: [{ ...REGISTER_INTRO, purpose: 'list\rintros' }] }, /purpose/)
   fails({ interface: [{ ...REGISTER_INTRO, status: '201' }] }, /status/)
+  fails({ interface: [{ ...REGISTER_INTRO, status: 600 }] }, /status/)
+  fails({ interface: [null] }, /method/)
+  const { response: __, ...withoutResponse } = REGISTER_INTRO
+  fails({ interface: [withoutResponse] }, /response/)
+  fails({ interface: [{ method: 'GET', path: '/v1/old', purpose: 'p', removed: false }] }, /removed/)
   const { request: _, ...withoutRequest } = REGISTER_INTRO
   fails({ interface: [withoutRequest] }, /request/)
   fails({ interface: [{ method: 'GET', path: '/v1/old', purpose: 'p', removed: true, status: 200 }] }, /removed/)
@@ -259,13 +266,6 @@ test('an attachment address inside an interface example is not taken for an uplo
   assert.deepEqual(publishEvidenceFiles(scratch({ interface: [change] }), github.post), { comment: COMMENT_URL, files: [] })
   const published = publishEvidenceFiles(scratch({ ...MANIFEST, interface: [change] }, ['demo.mp4', 'shots/empty.png']), github.post)
   assert.deepEqual(published?.files.map((file) => file.url), ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2'])
-})
-
-test('a path or purpose with stray whitespace or a line break is rejected', () => {
-  const github = fakeGitHub()
-  for (const bad of [{ path: '/v1/intros ' }, { path: '/v1/intros\n' }, { purpose: 'list\rintros' }]) {
-    assert.throws(() => publishEvidenceFiles(scratch({ interface: [{ ...REGISTER_INTRO, ...bad }] }), github.post), /one-line/)
-  }
 })
 
 test('the evidence stamp changes when an interface-only manifest changes', () => {
