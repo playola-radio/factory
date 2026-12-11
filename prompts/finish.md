@@ -28,7 +28,6 @@ Whatever blocked the earlier run may have been cleared since; the repo's rules m
 3. {{evidence}}
    Keep any evidence an earlier run saved in `$TMPDIR/evidence/`, and add to or correct its manifest.
 4. Run every check the plan section and the repo's rules name again, since the branch has changed (build, the listed test suites plus the full existing suites of any shared code you changed, lint, changelog check).
-   A `make ux-evidence` case under `qa/ux/` left stale or unrecorded must be finished with `make ux-evidence CASE=<id>`, run as step 3 says, until `make ux-evidence-verify` passes.
    Fix what fails.
    Never disable a test or pass `--no-verify`.
 5. Commit everything.

@@ -1452,7 +1452,7 @@ test('a retried PR without screenshots is still told to record no video', async 
   await build()
   assert.match(prompts[1], /already committed/)
   assert.match(prompts[1], /This PR changes no screen\./)
-  assert.doesNotMatch(prompts[1], /`functional`|make demo-env|demo env does not enable this feature/)
+  assert.doesNotMatch(prompts[1], /`functional`|ux-evidence|make demo-env|demo env does not enable this feature/)
 })
 
 const NO_SCREENS = '## Evidence\n\nNo screen changes in this PR, so no evidence.'
