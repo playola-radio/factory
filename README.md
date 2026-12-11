@@ -90,11 +90,15 @@ which the factory runs from the root of the PR's worktree:
   fails. It runs with `GH_TOKEN` set to the factory's bot account, and only when `stamp` printed something.
 
 Without the script, a repo whose Makefile has a `ux-evidence-publish` target is stamped by `.qa-artifacts/*/result.json`
-and published with `make ux-evidence-publish PR=<n>`. Either way the factory also posts the recordings the implementer
-listed in its scratch folder. Every PR the factory opens then shows one of four outcomes:
+and published with `make ux-evidence-publish PR=<n>`. Either way the factory also posts what the implementer listed in
+its scratch folder's `evidence.json`: the recordings of a PR that changes a screen, or, for a PR whose plan lists no
+screenshots, its interface changes. A PR that changes no screen records no video; instead the implementer lists each
+new, changed or removed endpoint with an example request, status and response copied from the PR's passing API tests,
+and the factory posts them as "Interface changes", shortening long arrays and strings. Every PR the factory opens then
+shows one of four outcomes:
 
 - the published evidence;
-- a comment that the PR changes no screen (its plan lists no screenshots), so it has no evidence;
+- a comment that the PR changes no screen (its plan lists no screenshots) and no interface, so it has no evidence;
 - a comment that the PR changes a screen but no evidence was recorded;
 - an "Evidence publishing failed" comment with the end of the error. The build carries on. A command still running
   after 10 minutes is stopped and counts as failed.
@@ -114,8 +118,8 @@ Never put a secret in `Answers.md`: set secrets out of band, then commit a short
 
 ## Demo environment
 
-Where a repo calls for UX evidence, a PR records its "Done when" items against the safe demo environment the repo
-documents in `factory/DEMO.md`: one command (`make demo-env`) that brings the app up, the address to
+Where a repo calls for UX evidence, a PR that changes a screen records its "Done when" items against the safe demo
+environment the repo documents in `factory/DEMO.md`: one command (`make demo-env`) that brings the app up, the address to
 record at, where its data comes from and how to tear it down.
 
 The demo must be able to turn on every feature it records. When a PR makes the app call an outside service (an

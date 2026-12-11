@@ -20,6 +20,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 - `merge-*.md` goes into `finish.md`, after the latest base branch is merged in.
 - `situation-*.md` goes into `review-fix.md`: whether the PR is open, has conflicts or is already merged.
 - `onboard-*.md` goes into `onboard-fix.md`, one per requirement the repo does not meet: agent instructions, a QA section, a demo environment and a design canvas.
+- `evidence-*.md` goes into `implement.md` and `finish.md` as their evidence step: `screens` when the PR's plan section lists screenshots (a recording from the demo env), `no-screens` when it lists none (no recording; its interface changes instead).
 - `no-delegation-*.md` goes into the reviewer prompts. The Claude one forbids skills, so it is never sent to a Claude run that writes code, which may use the skills its repo lists.
 
 The answer each prompt asks for is checked against its schema in `schemas/`.
@@ -50,7 +51,8 @@ Already enforced in code:
 - Destructive shell commands: the `destructive-guard` hook in `claude/settings.json`.
 - Reviewers cannot edit files: `lib/agents.ts` runs them read-only.
 - A failed check or a blocker stops the PR: `lib/implement.ts`, `lib/gate.ts` and `lib/review.ts`.
-- The evidence manifest's shape and file names: `readManifest` in `lib/evidence.ts`.
+- The evidence manifest's shape, file names and interface entries: `readManifest` in `lib/evidence.ts`.
+- Whether a PR is told to record a video: `pr.screenshots` in `lib/implement.ts` picks the evidence part.
 - The shape of every answer: `schemas/`.
 
 ## Commit messages

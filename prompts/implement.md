@@ -16,23 +16,11 @@ Work only here.
    This checkout is brand new: run whatever setup the repo documents for a fresh worktree before building.
 2. Read the plan section, the design files, the screenshots it must match, and the existing code it names.
 3. Build it test-first, in small commits that each build and pass.
-   Build everything in the section and nothing outside it, except a demo stand-in (step 5), which is always part of the work.
+   Build everything in the section and nothing outside it, except what step 5 asks for.
 4. Run every check the plan section and the repo's rules name (build, the listed test suites plus the full existing suites of any shared code you changed, lint, changelog check).
    Fix what fails.
    Never disable a test or pass `--no-verify`.
-5. Where the repo's rules call for UX evidence: a PR that delivers "Done when" items records a `functional` case (video) whose flow carries those items out from start to finish against the app brought up per the repo's `factory/DEMO.md` (its safe demo environment), including the taps that save.
-   `visual` (screenshots) is only for a restyle of a screen that already works.
-   Use the realistic data that demo environment provides to show a real screen.
-   Name in your summary any item the recording does not show, and why.
-   Any outside service this PR makes the app call (an LLM, a GitHub App, a payment or email provider, another company's API) gets a demo stand-in in this PR, even when the plan section does not list one: a local fake that answers the way the real service does, wired into the repo's `make demo-env` (or whatever bring-up `factory/DEMO.md` names) so the demo turns the feature on with no real credentials, following any stand-in the repo already has (such as its LLM fake).
-   Update `factory/DEMO.md` to list the stand-in, and make the bring-up check that the feature's routes answer (not 503) before it reports ready.
-   Before recording anything, bring the demo up and confirm the feature under test is on: its routes answer (not 503) and nothing logs it as off.
-   If it is still off and this PR cannot turn it on, record nothing: finish everything else, commit it, and report one blocker that starts with exactly `demo env does not enable this feature:` followed by what is missing.
-   The factory stops on that blocker instead of trying again.
-   Save every video and screenshot you record for this PR in `$TMPDIR/evidence/`, and list them in `$TMPDIR/evidence/evidence.json` as `{"files": [{"file": "<path inside evidence/, letters, digits, dots, dashes and underscores only>", "kind": "functional" | "visual", "caption": "<what it shows>"}]}`, each file under 100 MB (re-encode a longer video until it is), in the order a reviewer should see them.
-   The factory posts exactly those files to the pull request; anything saved elsewhere never reaches it.
-   Evidence the repo's own tooling records and publishes (such as `make ux-evidence` cases under `qa/ux/`) stays where that tooling puts it. A `make ux-evidence CASE=<id>` record brings up a Docker + Playwright stack and can take ~20 minutes: run it in the foreground with an explicit long timeout (up to 1_800_000 ms), never in the background. The factory's own `$TMPDIR` is too long for the tool's IPC socket, so give just this command a short scratch dir you create and delete around it — `D=$(mktemp -d /tmp/uxe.XXXXXX); TMPDIR="$D" make ux-evidence CASE=<id>; rm -rf "$D"` — not a fixed path that would pile up across builds.
-   With no evidence to show, write no manifest.
+5. {{evidence}}
 6. Commit everything.
    No `Co-Authored-By` or any other co-sign line in commit messages.
 

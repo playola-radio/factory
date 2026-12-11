@@ -121,14 +121,17 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   // Read from the base view, like the check above, so a worktree whose merge of the base failed cannot hide a new answer.
   const answers = workshop.ownerAnswers(claim.design)
   const values = { ...designValues(readDesign(worktree, number)), owner_answers: ownerAnswersValue(answers), pr_number: String(pr.number), pr_title: pr.title, base: claim.base, branch }
+  // A PR whose plan lists no screenshots changes no screen, so it lists its interface changes instead of recording.
+  const evidence = renderPrompt(pr.screenshots.length > 0 ? 'parts/evidence-screens' : 'parts/evidence-no-screens', {})
   const prompt = previous && merge
     ? renderPrompt('finish', {
         ...values,
+        evidence,
         merge_note: renderPrompt(`parts/merge-${merge}`, { base: claim.base }),
         last_summary: previous.implementation.summary,
         problems: previous.problems.map((problem) => `- ${problem}`).join('\n'),
       })
-    : renderPrompt('implement', values)
+    : renderPrompt('implement', { ...values, evidence })
   const implementation = await workshop.implement(worktree, prompt, `implement-pr-${pr.number}`)
 
   const commits = workshop.commitMessages(worktree, claim.base)

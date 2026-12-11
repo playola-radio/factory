@@ -158,3 +158,128 @@ test('an error too long for a GitHub comment keeps its end', () => {
   assert.ok(note.length < 65_536)
   assert.match(note, /x\nupload refused\n```$/)
 })
+
+const REGISTER_INTRO = {
+  method: 'POST',
+  path: '/v1/stations/:stationId/intros',
+  purpose: 'register an uploaded intro',
+  request: { s3Key: 'intros/s1/a.m4a', durationMS: 8200 },
+  status: 201,
+  response: { id: 'i1', type: 'commentary' },
+}
+
+test('an interface-only manifest posts one comment of interface changes with no attachments', () => {
+  const github = fakeGitHub()
+  const published = publishEvidenceFiles(scratch({ interface: [REGISTER_INTRO] }), github.post)
+  assert.deepEqual(published, { comment: COMMENT_URL, files: [] })
+  assert.equal(github.posts.length, 1)
+  const [{ body, attachments }] = github.posts
+  assert.deepEqual(attachments, [])
+  assert.equal(body, [
+    '## Interface changes',
+    '**POST /v1/stations/:stationId/intros**: register an uploaded intro',
+    'Request:\n\n```json\n{\n  "s3Key": "intros/s1/a.m4a",\n  "durationMS": 8200\n}\n```',
+    'Response 201:\n\n```json\n{\n  "id": "i1",\n  "type": "commentary"\n}\n```',
+  ].join('\n\n'))
+})
+
+test('an endpoint without a body says so, and a removed endpoint says it was removed', () => {
+  const github = fakeGitHub()
+  const manifest = {
+    interface: [
+      { method: 'DELETE', path: '/v1/intros/:id', purpose: 'delete an intro', request: null, status: 204, response: null },
+      { method: 'GET', path: '/v1/old', purpose: 'listed old intros', removed: true },
+    ],
+  }
+  publishEvidenceFiles(scratch(manifest), github.post)
+  assert.match(github.posts[0].body, /\*\*DELETE \/v1\/intros\/:id\*\*: delete an intro\n\nRequest: no body\n\nResponse 204: no body/)
+  assert.match(github.posts[0].body, /\*\*GET \/v1\/old\*\*: listed old intros\n\nRemoved\.$/)
+})
+
+test('a manifest with files and interface changes renders both in one comment', () => {
+  const github = fakeGitHub()
+  const published = publishEvidenceFiles(scratch({ ...MANIFEST, interface: [REGISTER_INTRO] }, ['demo.mp4', 'shots/empty.png']), github.post)
+  assert.equal(published?.files.length, 2)
+  assert.match(github.posts[0].body, /^## Demo evidence[\s\S]*!\[The empty schedule\][\s\S]*\n\n## Interface changes\n\n\*\*POST /)
+})
+
+test('a manifest whose lists are empty posts nothing', () => {
+  const github = fakeGitHub()
+  assert.equal(publishEvidenceFiles(scratch({ files: [], interface: [] }), github.post), null)
+  assert.equal(publishEvidenceFiles(scratch({ interface: [] }), github.post), null)
+  assert.equal(github.posts.length, 0)
+})
+
+test('invalid interface entries fail before posting and say what is wrong', () => {
+  const github = fakeGitHub()
+  const fails = (manifest: unknown, message: RegExp) => assert.throws(() => publishEvidenceFiles(scratch(manifest), github.post), message)
+  fails({}, /"files" or "interface" list/)
+  fails({ interface: {} }, /"interface" must be a list/)
+  fails({ interface: [{ ...REGISTER_INTRO, method: 'post' }] }, /method/)
+  fails({ interface: [{ ...REGISTER_INTRO, path: '' }] }, /path/)
+  fails({ interface: [{ ...REGISTER_INTRO, purpose: 'two\nlines' }] }, /purpose/)
+  fails({ interface: [{ ...REGISTER_INTRO, path: '/v1/intros ' }] }, /path/)
+  fails({ interface: [{ ...REGISTER_INTRO, purpose: 'list\rintros' }] }, /purpose/)
+  fails({ interface: [{ ...REGISTER_INTRO, status: '201' }] }, /status/)
+  fails({ interface: [{ ...REGISTER_INTRO, status: 600 }] }, /status/)
+  fails({ interface: [null] }, /method/)
+  const { response: __, ...withoutResponse } = REGISTER_INTRO
+  fails({ interface: [withoutResponse] }, /response/)
+  fails({ interface: [{ method: 'GET', path: '/v1/old', purpose: 'p', removed: false }] }, /removed/)
+  const { request: _, ...withoutRequest } = REGISTER_INTRO
+  fails({ interface: [withoutRequest] }, /request/)
+  fails({ interface: [{ method: 'GET', path: '/v1/old', purpose: 'p', removed: true, status: 200 }] }, /removed/)
+  assert.equal(github.posts.length, 0)
+})
+
+test('long arrays and strings in an example are shortened', () => {
+  const github = fakeGitHub()
+  const response = { items: [1, 2, 3, 4, 5], note: 'n'.repeat(500) }
+  publishEvidenceFiles(scratch({ interface: [{ ...REGISTER_INTRO, response }] }), github.post)
+  const json = JSON.parse(/Response 201:\n\n```json\n([\s\S]*?)\n```/.exec(github.posts[0].body)![1])
+  assert.deepEqual(json.items, [1, 2, 3, '…'])
+  assert.ok(json.note.length < 200)
+  assert.ok(json.note.endsWith('…'))
+})
+
+test('interface changes too long for one GitHub comment are cut, saying how many are not shown', () => {
+  const github = fakeGitHub()
+  const wide = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`field${i}`, 'v'.repeat(90)]))
+  const entries = Array.from({ length: 40 }, (_, i) => ({ ...REGISTER_INTRO, path: `/v1/things/${i}`, request: wide, response: wide }))
+  publishEvidenceFiles(scratch({ interface: entries }), github.post)
+  const { body } = github.posts[0]
+  assert.ok(body.length < 65_536)
+  assert.match(body, /\*\*POST \/v1\/things\/0\*\*/)
+  assert.match(body, /…and \d+ more interface changes not shown\.$/)
+})
+
+test('a fence inside an example does not end the block it is shown in', () => {
+  const github = fakeGitHub()
+  publishEvidenceFiles(scratch({ interface: [{ ...REGISTER_INTRO, response: { text: '```' } }] }), github.post)
+  assert.match(github.posts[0].body, /Response 201:\n\n````json\n\{\n {2}"text": "```"\n\}\n````$/)
+})
+
+test('an attachment address inside an interface example is not taken for an uploaded file', () => {
+  const github = fakeGitHub()
+  const hosted = 'https://github.com/user-attachments/assets/0c1f2b9e-1111-2222-3333-444455556666'
+  const change = { ...REGISTER_INTRO, response: { url: hosted } }
+  assert.deepEqual(publishEvidenceFiles(scratch({ interface: [change] }), github.post), { comment: COMMENT_URL, files: [] })
+  const published = publishEvidenceFiles(scratch({ ...MANIFEST, interface: [change] }, ['demo.mp4', 'shots/empty.png']), github.post)
+  assert.deepEqual(published?.files.map((file) => file.url), ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2'])
+})
+
+test('a caption holding the interface heading does not hide the uploaded files', () => {
+  const github = fakeGitHub()
+  const files = [{ ...MANIFEST.files[0], caption: 'Before\n## Interface changes\nAfter' }, MANIFEST.files[1]]
+  const hosted = ['https://github.com/user-attachments/assets/a1', 'https://github.com/user-attachments/assets/a2']
+  assert.deepEqual(publishEvidenceFiles(scratch({ files }, ['demo.mp4', 'shots/empty.png']), github.post)?.files.map((file) => file.url), hosted)
+  const mixed = publishEvidenceFiles(scratch({ files, interface: [REGISTER_INTRO] }, ['demo.mp4', 'shots/empty.png']), github.post)
+  assert.deepEqual(mixed?.files.map((file) => file.url), hosted)
+})
+
+test('the evidence stamp changes when an interface-only manifest changes', () => {
+  const dir = scratch({ interface: [REGISTER_INTRO] })
+  const before = evidenceStampOf(dir)
+  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ interface: [{ ...REGISTER_INTRO, status: 200 }] }))
+  assert.notEqual(evidenceStampOf(dir), before)
+})

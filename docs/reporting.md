@@ -232,7 +232,7 @@ ones are absent until the PR gets that far.
 | `implementation` | The implementer's answer: `status` (`done` or `blocked`), `summary`, `checks` (`command`, `passed`), `blockers`. |
 | `gate` (optional) | The review gate: `state` (`clean`, `stopped at round limit`, `did not run` or `fix failed`), `problems`, and `rounds`. A round has `round`, `verdict` (`clean` or `not clean`), `excessAudited`, `findings` (`id`, `severity` of `P0`–`P3` or `excess`, `where`, `problem`) and, when a fix was made, `fix` (`summary`, `dispositions` of `id`, `action` of `fixed` or `declined`, `reason`; `checks`, `blockers`, lines `added` and `deleted`). |
 | `pullRequest` (optional) | The GitHub pull request's `number` and `url`. |
-| `evidence` (optional) | The recordings posted to it: `comment`, and `files` (`file`, `kind` of `functional` or `visual`, `caption`, `url`). |
+| `evidence` (optional) | The evidence posted to it: `comment`, and the recordings in it as `files` (`file`, `kind` of `functional` or `visual`, `caption`, `url`), empty when it showed only interface changes. |
 | `review` (optional) | Its reviews: `state` (`merged`, `closed` or `fix failed`, absent while open), `problems`, `answered` (ids of the owner's comments already answered), and `rounds` (`summary`, `replies` of `id`, `action` of `fixed`, `declined` or `answered`, `reply`; `checks`, `blockers`, `head`, `forBots`). |
 
 A report over 256 KiB is sent as `{ "omitted": "<why>" }` instead.

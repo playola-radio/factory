@@ -105,8 +105,9 @@ export interface Workshop {
   // Changes whenever evidence is recorded again, by the repo's own tooling (its factory/evidence script, or else its
   // `ux-evidence-publish` Makefile target) or in the scratch folder. Never throws: a script that fails is in the stamp.
   evidenceStamp(worktree: string): string
-  // Publishes what the repo's own tooling recorded, and posts the recordings the implementer listed in its scratch
-  // folder's evidence/evidence.json; returns where GitHub hosts those, or null when none were posted. When neither
+  // Publishes what the repo's own tooling recorded, and posts the recordings and interface changes the implementer
+  // listed in its scratch folder's evidence/evidence.json; returns that comment and where GitHub hosts each recording, or
+  // null when nothing was posted. When neither
   // shows evidence, or publishing fails, a comment on the PR says so instead. Never throws for an evidence problem.
   publishEvidence(worktree: string, number: number, changesScreens: boolean): PublishedEvidence | null
   pullRequestState(number: number): PullRequestState
@@ -356,6 +357,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
           const url = execFileSync('gh', ['pr', 'comment', String(number), '-R', repoId, '--body', body, ...attachments.flatMap((file) => ['--attach', file])], options).trim()
           const id = /issuecomment-(\d+)/.exec(url)?.[1]
           if (!id) throw new Error(`gh pr comment did not return a comment address for the evidence on PR ${number}: ${url}`)
+          if (attachments.length === 0) return { url, body }
           return { url, body: ghRead('api', `repos/${repoId}/issues/comments/${id}`, '--jq', '.body') }
         })
       } catch (error) {
