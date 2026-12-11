@@ -18,7 +18,7 @@ Look for:
 - steps that cannot work against the real code: files, types or patterns that do not exist or do not behave as the plan assumes;
 - an endpoint or field the plan uses that is not in `ApiContract.md`, or a stored model change that is not in `ModelChanges.md`;
 - a screen that can be reached in a state neither the design nor the plan settles (a new unsaved item, loading, empty, error or locked);
-- PRs in an order that cannot build, or a PR that would not build or pass tests on its own;
+- PRs in an order that cannot build, or a PR that would not build, pass tests, or be demo-able on its own — a screen or "Done when" item it delivers that cannot be exercised in `make demo-env` once it and the PRs before it merge (a screen through the app's live navigation, a command-line or backend-only outcome through its own command or API). For a screen, the entry point must already exist in the code or be added by that PR; a path the design calls "as today" that the current navigation no longer has is a `P1`;
 - anything the plan adds that the design never asked for (a demo stand-in for an outside service is required, not extra);
 - PRs that are trivially small, or one PR too large to review;
 - tests that would not catch the behaviour they claim to cover.
