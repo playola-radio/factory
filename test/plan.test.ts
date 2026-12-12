@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { readDesign } from '../lib/design.ts'
 import { earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
-import { checkPlan, parsePlan } from '../lib/plan.ts'
+import { checkPlan, parsePlan, renderPlan, tidyPlan } from '../lib/plan.ts'
 import { designStatuses } from '../lib/readiness.ts'
 import type { Finding } from '../lib/types.ts'
 
@@ -175,4 +175,54 @@ test('finalizing again after a finished plan was edited reviews the edited plan'
   await finalize()
   assert.equal(reviews(), 2)
   assert.equal(buildable(), true)
+})
+
+const NESTED = HAND_WRITTEN.replace(
+  '- Add the thing to `Thing.swift`.',
+  '- Add `AiTaskPrompts.tsx`, plus components:\n  - `LiveNowStrip`, with a History button.\n    - Hidden when nothing is live.\n  - `PromptGrid`: desktop table.\n- Add the thing to `Thing.swift`.',
+).replace('- The thing works.', '- The thing works\n  on every station.')
+const EXAMPLE_DESIGN = { name: '001-example', dir: 'factory/ready/001-example', files: ['Design.md'], screenshots: ['a--default.png'], doneWhen: ['first outcome'] }
+const finished = (text: string) => renderPlan(tidyPlan(parsePlan(text)), EXAMPLE_DESIGN)
+
+test('a nested bullet list in Changes survives finishing unchanged', () => {
+  assert.deepEqual(parsePlan(NESTED).prs[0].changes, [
+    'Add `AiTaskPrompts.tsx`, plus components:\n  - `LiveNowStrip`, with a History button.\n    - Hidden when nothing is live.\n  - `PromptGrid`: desktop table.',
+    'Add the thing to `Thing.swift`.',
+  ])
+  assert.equal(finished(NESTED), NESTED)
+})
+
+test('an indented continuation line stays attached to its item', () => {
+  assert.deepEqual(parsePlan(NESTED).prs[0].tests, ['The thing works\n  on every station.'])
+})
+
+test('finalizing a finished nested plan again gives the same file', async () => {
+  const { dir, finalize } = repoWithPlan(NESTED)
+  const file = path.join(dir, 'ImplementationPlan.md')
+  await finalize()
+  const first = fs.readFileSync(file, 'utf8')
+  await finalize()
+  assert.equal(fs.readFileSync(file, 'utf8'), first)
+  assert.ok(first.startsWith(NESTED))
+})
+
+test('a plan flattened by the old finalize still reads, and is left as it is', () => {
+  const legacy = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '- Add the thing, plus:\n- - `LiveNowStrip`.')
+  assert.deepEqual(parsePlan(legacy).prs[0].changes, ['Add the thing, plus:', '- `LiveNowStrip`.'])
+  assert.equal(finished(legacy), legacy)
+})
+
+test('a one-line item with stray whitespace is still tidied to one line', () => {
+  const messy = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '- Add  the\tthing to `Thing.swift`.   ')
+  assert.deepEqual(tidyPlan(parsePlan(messy)).prs[0].changes, ['Add the thing to `Thing.swift`.'])
+})
+
+test('trailing spaces on a sub-bullet are dropped so the finished plan reads back the same', () => {
+  const trailing = NESTED.replace('desktop table.', 'desktop table.   ')
+  assert.equal(finished(trailing), NESTED)
+})
+
+test('an item hard-wrapped without indentation is tidied to one line', () => {
+  const wrapped = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '- Add the thing\nto `Thing.swift`.\n  - Keep it small.')
+  assert.deepEqual(tidyPlan(parsePlan(wrapped)).prs[0].changes, ['Add the thing to `Thing.swift`.\n  - Keep it small.'])
 })
