@@ -5,8 +5,9 @@ import path from 'node:path'
 import type { Vendor } from './types.ts'
 
 const STAGE_TIMEOUT_MS = 60 * 60 * 1000
-// deploy/auto-update.sh takes a run whose trace files stop changing for two minutes as idle, and outside-voice
-// writes nothing until it ends, so a running agent touches its trace file this often.
+// deploy/auto-update.sh takes a run whose files stop changing for two minutes as idle, and outside-voice writes
+// nothing until it ends, so a running agent touches a liveness marker this often. The marker is a sidecar, not the
+// trace itself, so the trace's own modified time stays a record of real output (see traceProgressAt in sync.ts).
 const TRACE_HEARTBEAT_MS = 30 * 1000
 // Claude runs load only these settings plus the target repo's own files, never the owner's personal setup.
 const CLAUDE_SETTINGS = path.join(import.meta.dirname, '..', 'claude', 'settings.json')
@@ -64,7 +65,9 @@ function runProcess(command: string, args: string[], { cwd, prompt, traceFile, t
     const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
     runningChildren.add(child)
     const trace = fs.createWriteStream(traceFile, { flags: 'a' })
-    const heartbeat = setInterval(() => fs.utimes(traceFile, new Date(), new Date(), () => {}), TRACE_HEARTBEAT_MS)
+    const aliveFile = `${traceFile}.alive`
+    fs.writeFileSync(aliveFile, '')
+    const heartbeat = setInterval(() => fs.utimes(aliveFile, new Date(), new Date(), () => {}), TRACE_HEARTBEAT_MS)
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (chunk) => {

@@ -28,7 +28,7 @@ function report(number: number, extra: Partial<PrReport> = {}): PrReport {
 }
 
 function watched(extra: Partial<WatchedRepo> = {}, reports: Record<number, PrReport> = {}): WatchedRepo {
-  return { claim: CLAIM, report: (number) => reports[number] ?? null, exitCode: null, building: false, counts: NO_COUNTS, ...extra }
+  return { claim: CLAIM, report: (number) => reports[number] ?? null, exitCode: null, building: false, counts: NO_COUNTS, lastProgressAt: null, ...extra }
 }
 
 const MERGED_1 = report(1, { pullRequest: { number: 811, url: 'https://github.com/playola-radio/playola/pull/811' }, review: { state: 'merged', rounds: [], answered: [], problems: [] } })
@@ -89,6 +89,18 @@ test('a build with nothing new for over an hour shows no progress and for how lo
 test('a whole number of hours reads without minutes', () => {
   const events = [event('pr started', '2026-11-21T16:40:00.000Z', 1)]
   assert.equal(snapshot([watched()], events, NOW).builds[0].reason, 'Implementing. Nothing new for 2 h.')
+})
+
+test('a build quiet by event gap but still writing its trace is running, not stalled', () => {
+  const events = [event('pr started', '2026-11-21T17:30:00.000Z', 1)]
+  const [build] = snapshot([watched({ lastProgressAt: '2026-11-21T18:38:00.000Z' })], events, NOW).builds
+  assert.deepEqual([build.status, build.reason], ['running', 'Implementing.'])
+})
+
+test('a build quiet by event gap whose trace has also gone silent shows no progress', () => {
+  const events = [event('pr started', '2026-11-21T17:30:00.000Z', 1)]
+  const [build] = snapshot([watched({ lastProgressAt: '2026-11-21T18:30:00.000Z' })], events, NOW).builds
+  assert.deepEqual([build.status, build.reason], ['no_progress', 'Implementing. Nothing new for 1 h 10 min.'])
 })
 
 test('a repo the watcher paused is stopped, with the exit code and the first problem, even while waiting on the owner', () => {

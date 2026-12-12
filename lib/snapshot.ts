@@ -22,6 +22,8 @@ export interface WatchedRepo {
   exitCode: number | null
   // A live process holds the repo's build lock right now.
   building: boolean
+  // When the active run last wrote to any of its agent traces, or null when it has none.
+  lastProgressAt: string | null
   counts: Counts
 }
 
@@ -52,6 +54,8 @@ const STAGES = ['Implement', 'Review gate', 'PR open', 'Reviewers', 'Merge']
 const DOING = ['Implementing', 'In the review gate', 'Pull request open', 'Answering reviewers', 'Merging']
 const MAX_BUILDS = 50
 const QUIET_MS = 60 * 60 * 1000
+// A build still writing its agent trace this recently is working through a long phase, not stalled.
+const PROGRESS_FRESH_MS = 5 * 60 * 1000
 const DONE_SHOWN_MS = 24 * 60 * 60 * 1000
 
 function stageAfter(type: FactoryEvent['type'] | undefined): number {
@@ -86,6 +90,8 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const stage = stageAfter(latest?.type)
   const lastEventAt = run.at(-1)?.at ?? claim.startedAt
   const quietFor = now.getTime() - Date.parse(lastEventAt)
+  // A long phase (e.g. implementing) emits no event for a while, so a run still writing its trace is working, not stalled.
+  const working = repo.lastProgressAt !== null && now.getTime() - Date.parse(repo.lastProgressAt) < PROGRESS_FRESH_MS
   // A build started while the watcher waits out its cooldown has moved past the exit that paused the repo.
   const exitCode = repo.building ? null : repo.exitCode
   const blocker = exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
@@ -96,7 +102,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
       ? ['stopped', `factory build exited ${exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
-        : quietFor >= QUIET_MS
+        : quietFor >= QUIET_MS && !working
           ? ['no_progress', `${DOING[stage]}. Nothing new for ${hoursAndMinutes(quietFor)}.`]
           : ['running', `${DOING[stage]}.`]
   return {

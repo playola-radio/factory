@@ -75,7 +75,7 @@ wait
   }
 })
 
-test('a running agent keeps its trace file fresh, so the auto-updater does not take it for idle', async (t) => {
+test('a running agent heartbeats a sidecar, keeping the run fresh for the auto-updater without touching the silent trace', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-agents-'))
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -95,12 +95,18 @@ test('a running agent keeps its trace file fresh, so the auto-updater does not t
     env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
   })
   const traceFile = path.join(runDir, 'traces', 'quiet.jsonl')
+  const aliveFile = `${traceFile}.alive`
   await new Promise((r) => setTimeout(r, 200))
+  // The child writes nothing, so both start stale; the heartbeat should refresh only the sidecar.
   const longAgo = new Date(Date.now() - 60 * 60 * 1000)
   fs.utimesSync(traceFile, longAgo, longAgo)
+  fs.utimesSync(aliveFile, longAgo, longAgo)
   t.mock.timers.tick(30_000)
   await new Promise((r) => setTimeout(r, 100))
-  assert.ok(fs.statSync(traceFile).mtimeMs > longAgo.getTime() + 30 * 60 * 1000)
+  // The auto-updater sees a fresh file (the sidecar) and does not take the run for idle.
+  assert.ok(fs.statSync(aliveFile).mtimeMs > longAgo.getTime() + 30 * 60 * 1000)
+  // The trace's own time is untouched, so a silent agent no longer looks like it is making progress.
+  assert.ok(fs.statSync(traceFile).mtimeMs < longAgo.getTime() + 60 * 1000)
   await assert.rejects(run)
 })
 
