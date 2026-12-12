@@ -259,6 +259,25 @@ export function watchedRepos(repos: RepoConfig[], log: (message: string) => void
   })
 }
 
+// The most recent write across an active run's agent traces, or null when it has none yet. A build in a long phase
+// (e.g. implementing) emits no lifecycle event for a while but keeps writing its trace, so this tells the report
+// server it is working rather than stalled. The run directory is named as bin/factory.ts builds it.
+export function traceProgressAt(home: string, repoPath: string, design: string): string | null {
+  const dir = path.join(home, 'runs', `${path.basename(repoPath)}-${design}-build`, 'traces')
+  let entries: string[]
+  try {
+    entries = fs.readdirSync(dir)
+  } catch {
+    return null
+  }
+  let newest = 0
+  for (const entry of entries) {
+    const stat = fs.statSync(path.join(dir, entry), { throwIfNoEntry: false })
+    if (stat && stat.mtimeMs > newest) newest = stat.mtimeMs
+  }
+  return newest === 0 ? null : new Date(newest).toISOString()
+}
+
 // The size and modified time of a file, or a fixed mark when it is not there.
 function fileMark(file: string): string {
   const stat = fs.statSync(file, { throwIfNoEntry: false })
@@ -282,6 +301,7 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
           report: (number) => store.prReport(id, number),
           exitCode: paused.get(repo.path)?.code ?? null,
           building: lockHeld(path.join(worktrees, 'build.pid')),
+          lastProgressAt: claim ? traceProgressAt(home, repo.path, claim.design) : null,
           counts: countDesigns(path.join(worktrees, 'base'), claim?.design),
         }
       }),
