@@ -59,7 +59,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 // An item's own text is tidied to one line; from its first indented line on (sub-bullets, continuation lines) it keeps its layout.
 function tidyItem(item: string): string {
   const lines = item.split('\n')
-  const indentedAt = lines.findIndex((line) => /^\s/.test(line))
+  const indentedAt = lines.findIndex((line, index) => index > 0 && /^\s/.test(line))
   const own = indentedAt < 0 ? lines : lines.slice(0, indentedAt)
   return [oneLine(own.join(' ')), ...lines.slice(own.length).map((line) => line.trimEnd())].join('\n')
 }

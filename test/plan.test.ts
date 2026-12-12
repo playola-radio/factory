@@ -226,3 +226,13 @@ test('an item hard-wrapped without indentation is tidied to one line', () => {
   const wrapped = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '- Add the thing\nto `Thing.swift`.\n  - Keep it small.')
   assert.deepEqual(tidyPlan(parsePlan(wrapped)).prs[0].changes, ['Add the thing to `Thing.swift`.\n  - Keep it small.'])
 })
+
+test('an item with extra spaces after its dash is still tidied to one line', () => {
+  const spaced = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '-  Add  the thing.\n  - Keep it small.')
+  assert.deepEqual(tidyPlan(parsePlan(spaced)).prs[0].changes, ['Add the thing.\n  - Keep it small.'])
+})
+
+test('a Changes list that does not start with a "- " item is reported', () => {
+  const headless = HAND_WRITTEN.replace('- Add the thing to `Thing.swift`.', '*Server*\n- Add the thing to `Thing.swift`.')
+  assert.throws(() => parsePlan(headless), /PR 1's \*\*Changes\*\* list must start with a "- " item/)
+})
