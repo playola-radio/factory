@@ -60,10 +60,28 @@ when a low-risk PR may merge on its own in an optional `factory/config.json`:
 |---|---|---|---|
 | `approver` | a GitHub login, with no spaces | `"briankeane"` | The only account whose approval merges a PR. Its comments and review threads are the owner's: marked with 👀, always answered, and answered even after the merge. |
 | `reviewBot` | `"greptile"` or `null` | `"greptile"` | The review bot: its failed checks are not counted, and it is asked to review again when a fix is pushed and its score was below 4 out of 5. `null` means the repo has no review bot: every failed check counts and no bot is asked to review again. |
-| `skills` | a list of skill names | `[]` | The skills in `~/.claude/skills` that the factory's Claude runs may use, such as the ones the repo's `CLAUDE.md` asks for. A build stops if one is not installed. |
+| `skills` | a list of skill names | `[]` | The skills in `~/.claude/skills` that the factory's Claude runs may use, such as the ones the repo's `CLAUDE.md` asks for. A build stops if one is not installed, and the error points at the repo's `factory/setup` (see below). |
 | `autoMerge` | `true` or `false` | `true` | Whether a low-risk PR merges without the approver's approval (see below). |
 | `riskFactors` | a list of `{ "name", "paths", "note" }`; `note` is optional | `[]` | Kinds of change never auto-merged (they still merge with the approver's approval). `paths` are globs (`**`, `*`, `?` only — braces, character classes, and leading/trailing slashes are rejected) matched against the PR's changed files; `note` explains the risk in plain language. Built-in universal factors apply to every repo on top of these: database migrations, CI/deploy configuration (`.github`, `.circleci`, Dockerfiles, `render.yaml`, `fly.toml`, `*.plist`, …), and the factory's own `factory/config.json`. |
 | `afterPush` | anything | | Ignored. |
+
+### Provisioning a build machine (`factory/setup`)
+
+The factory never installs a repo's tools or skills itself — it stays generic and knows nothing
+about any particular toolchain. A repo that needs skills or tools beyond the baseline the factory
+install provides ships an idempotent `factory/setup` script (the
+[Scripts to Rule Them All](https://github.blog/engineering/scripts-to-rule-them-all/) convention):
+running it provisions a machine to build that repo. When a build stops because a declared skill
+is not installed, the error tells the operator to run that repo's `factory/setup`. The factory
+only points at the script; it does not run it. A repo that needs nothing extra has no `factory/setup`.
+
+### Trust boundary
+
+A factory build runs the repo's own code on this machine — its tests, its `make demo-env`, its
+build tooling, and any `factory/setup` you run for it. So the set of repos the factory watches
+(the `repos` list in `watch.json`) is the trust boundary: adding a repo means vouching for its
+build and setup code. Keep that list to repos you trust. This is why the factory builds a curated,
+private allowlist and does not auto-run setup — the operator stays in the loop.
 
 A PR is low-risk when its diff against the base branch touches none of the risk globs (migrations included by default). With `autoMerge` on, a low-risk PR merges without the approver's approval once the review bot scores it 4 or 5, its checks pass, it has no conflicts, and the approver has not engaged with it (approved, requested changes, or left any comment). A repo with `reviewBot: null` never auto-merges, since there is no score.
 

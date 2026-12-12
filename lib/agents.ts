@@ -110,7 +110,7 @@ function linkSkills(home: string, listed: string[]): string {
   const skills = [...new Set(listed)]
   const source = (name: string) => path.join(home, '.claude', 'skills', name)
   const missing = skills.filter((name) => !hasFileMode(path.join(source(name), 'SKILL.md'), fs.constants.R_OK))
-  if (missing.length > 0) throw new Error(`factory/config.json lists skills that are not installed in ${path.join(home, '.claude', 'skills')}: ${missing.join(', ')}`)
+  if (missing.length > 0) throw new Error(`factory/config.json lists skills that are not installed in ${path.join(home, '.claude', 'skills')}: ${missing.join(', ')}. Run this repo's \`factory/setup\` to install the skills it declares.`)
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-skills-'))
   fs.mkdirSync(path.join(folder, '.claude', 'skills'), { recursive: true })
   for (const name of skills) fs.symlinkSync(source(name), path.join(folder, '.claude', 'skills', name))
