@@ -55,12 +55,28 @@ yet marge-web flagged it as stalled.
 
 ## Decisions (the how)
 
-- **Liveness signal:** the newest mtime among files in
-  `runs/<basename(repoPath)>-<claim.design>-build/traces/*.jsonl`, exposed as
-  `WatchedRepo.lastProgressAt: string | null` (ISO, or null when no traces).
+- **Progress signal:** the newest mtime among the **streamed** trace files
+  (`*.jsonl`) in `runs/<basename(repoPath)>-<claim.design>-build/traces/`,
+  exposed as `WatchedRepo.lastProgressAt: string | null`.
+- **Real writes vs. liveness.** The trace write stream grows the `.jsonl` on
+  real agent output, but `agents.ts` also ran a 30 s heartbeat (`fs.utimes`)
+  that bumped the same file's mtime so `deploy/auto-update.sh` would not take a
+  running agent for idle. That heartbeat made mtime mean "alive", not
+  "working" — a hung agent would look busy until its timeout (up to the 4 h
+  implement timeout). The heartbeat now touches a separate `<trace>.alive`
+  sidecar instead; `auto-update.sh` still sees a fresh file (it scans any file
+  under `runs/`), while the `.jsonl` mtime records only real output.
+  (Outside-voice vendors buffer and write their trace only at the end, so they
+  get no mid-run progress signal and fall back to the existing event-gap rule —
+  no regression.)
 - **Computed in** `realSyncEffects.repos()` (`lib/sync.ts`), which already
   touches the filesystem per repo. `lib/snapshot.ts` stays pure (takes the
   value, does no I/O) so it remains unit-testable.
+- **Shared-directory guard.** The run directory is keyed by clone basename and
+  design, so two different clones with the same basename building the same
+  design share one traces directory. Activity there can't be attributed, so a
+  build whose traces directory is shared gets `lastProgressAt = null` (no
+  rescue) rather than being kept alive by the other build's writes.
 - **Rescue-only rule:** a build becomes `no_progress` only when the event gap
   ≥ `QUIET_MS` (1h) **and** the trace has been silent ≥ `PROGRESS_FRESH_MS`.
   If the event gap ≥ 1h but the trace is fresh, it stays `running`. This can

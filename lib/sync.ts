@@ -259,11 +259,16 @@ export function watchedRepos(repos: RepoConfig[], log: (message: string) => void
   })
 }
 
-// The most recent write across an active run's agent traces, or null when it has none yet. A build in a long phase
-// (e.g. implementing) emits no lifecycle event for a while but keeps writing its trace, so this tells the report
-// server it is working rather than stalled. The run directory is named as bin/factory.ts builds it.
-export function traceProgressAt(home: string, repoPath: string, design: string): string | null {
-  const dir = path.join(home, 'runs', `${path.basename(repoPath)}-${design}-build`, 'traces')
+// The run directory where bin/factory.ts streams a build's agent traces, named as bin/factory.ts builds it.
+export function runTracesDir(home: string, repoPath: string, design: string): string {
+  return path.join(home, 'runs', `${path.basename(repoPath)}-${design}-build`, 'traces')
+}
+
+// The most recent real write across an active run's agent traces, or null when it has none yet. A build in a long
+// phase (e.g. implementing) emits no lifecycle event for a while but keeps writing its trace, so this tells the
+// report server it is working rather than stalled. Only the streamed trace files count: the liveness heartbeat
+// (agents.ts) touches a separate .alive sidecar, so a silent-but-alive agent does not read as making progress.
+export function traceProgressAt(dir: string): string | null {
   let entries: string[]
   try {
     entries = fs.readdirSync(dir)
@@ -272,10 +277,23 @@ export function traceProgressAt(home: string, repoPath: string, design: string):
   }
   let newest = 0
   for (const entry of entries) {
+    if (!entry.endsWith('.jsonl')) continue
     const stat = fs.statSync(path.join(dir, entry), { throwIfNoEntry: false })
     if (stat && stat.mtimeMs > newest) newest = stat.mtimeMs
   }
   return newest === 0 ? null : new Date(newest).toISOString()
+}
+
+// Trace directories used by more than one build (two clones sharing a basename and design). Their activity cannot be
+// told apart, so one build's writes must not clear another's stall.
+export function sharedTraceDirs(dirs: string[]): Set<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const dir of dirs) {
+    if (seen.has(dir)) shared.add(dir)
+    seen.add(dir)
+  }
+  return shared
 }
 
 // The size and modified time of a file, or a fixed mark when it is not there.
@@ -291,20 +309,25 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
   return {
     store,
     signature: () => JSON.stringify([fs.existsSync(events) ? fs.statSync(events).size : 0, [...paused], fileMark(path.join(home, 'repo-checks.json')), fileMark(path.join(home, 'onboard.json'))]),
-    repos: () =>
-      repos.map((repo) => {
+    repos: () => {
+      const resolved = repos.map((repo) => {
         const id = repoIdOfClone(repo.path)
         const claim = store.claimFor(id)
+        return { repo, id, claim, tracesDir: claim ? runTracesDir(home, repo.path, claim.design) : null }
+      })
+      const shared = sharedTraceDirs(resolved.flatMap(({ tracesDir }) => (tracesDir ? [tracesDir] : [])))
+      return resolved.map(({ repo, id, claim, tracesDir }) => {
         const worktrees = path.join(home, 'worktrees', id.replaceAll('/', '__'))
         return {
           claim,
           report: (number) => store.prReport(id, number),
           exitCode: paused.get(repo.path)?.code ?? null,
           building: lockHeld(path.join(worktrees, 'build.pid')),
-          lastProgressAt: claim ? traceProgressAt(home, repo.path, claim.design) : null,
+          lastProgressAt: tracesDir && !shared.has(tracesDir) ? traceProgressAt(tracesDir) : null,
           counts: countDesigns(path.join(worktrees, 'base'), claim?.design),
         }
-      }),
+      })
+    },
     post: async (url, token, body) => {
       // fetch's own errors can quote the request headers, token and all, so only their cause is passed on.
       const response = await fetch(url, {
