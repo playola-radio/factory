@@ -20,6 +20,5 @@ Report findings most severe first:
 4. **Test excess:** tests asserting nothing, re-testing the same behavior, or building disproportionate fixtures for trivial assertions.
 
 For each finding give `where` (file:line), `delete` (what to DELETE), and `breaks` (what breaks if deleted; "nothing" is the expected answer).
-Be a hard grader.
-{{prior_declined}}
+Be a hard grader.{{prior_declined}}
 An empty report is a claim that every line in the diff is load-bearing — only make that claim if it is true.

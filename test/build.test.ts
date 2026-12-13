@@ -1080,6 +1080,21 @@ test('a finding declined in one round is named in later reviews so neither pass 
   assert.match(auditPrompts[1], /App\.swift:30[\s\S]*it is load-bearing/)
 })
 
+test('with nothing declined the review prompt is unchanged, so a resumed clean gate keeps its cached reviews', async () => {
+  const { reviews } = await buildPr()
+  // No blank line creeps in where the declined block would go: the prompt, and so its cache key, is byte-for-byte
+  // what it was before the block existed.
+  assert.ok(reviews[0].includes('Report only what you verified in the code.\nAn empty list is a claim'))
+})
+
+test('a resumed gate seeds declines from the saved report so a cached pass keeps its skip instruction', async () => {
+  const built = await buildPr({ breaks: [[P1], []], fix: { dispositions: [{ id: 'B1', action: 'declined', reason: 'the spec requires it' }] } })
+  const resumedFrom = built.reviews.length
+  // Resume against the saved report (gate.rounds carry the decline), on a fresh commit so reviews run again.
+  await gateAgain(built, { workshop: { head: () => 'resumed-head' } })
+  assert.match(built.reviews[resumedFrom], /App\.swift:10[\s\S]*the spec requires it/)
+})
+
 test('a new commit is reviewed again', async () => {
   const built = await buildPr()
   await gateAgain(built, { workshop: { head: () => 'def' } })
