@@ -21,4 +21,5 @@ Breaking a written rule of this repo (its `CLAUDE.md`, `AGENTS.md` and the docs 
 So is UX evidence (the cases under `qa/ux/`) that is screenshots where this PR delivers "Done when" items, or whose flow stops before carrying those items out.
 Do not report style or simplicity; another pass covers those.
 Report only what you verified in the code.
+{{prior_declined}}
 An empty list is a claim that nothing here is wrong; make it only if it is true.

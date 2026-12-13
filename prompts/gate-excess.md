@@ -21,4 +21,5 @@ Report findings most severe first:
 
 For each finding give `where` (file:line), `delete` (what to DELETE), and `breaks` (what breaks if deleted; "nothing" is the expected answer).
 Be a hard grader.
+{{prior_declined}}
 An empty report is a claim that every line in the diff is load-bearing — only make that claim if it is true.

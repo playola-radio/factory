@@ -605,8 +605,8 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
   const prompts: string[] = []
   const merges: string[] = []
   const reviews: string[] = []
+  const auditPrompts: string[] = []
   const fixPrompts: string[] = []
-  let audits = 0
   const opened: { branch: string; base: string; title: string; body: string }[] = []
   const mergedLookups: string[] = []
   // Each look at GitHub sees the next state; the last one repeats. With none given, the owner has approved.
@@ -637,9 +637,9 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       if (findings === 'throttled') throw new Error('outside-voice ended with 1:  429 Too Many Requests')
       return { findings }
     },
-    auditExcess: async () => {
-      audits += 1
-      return { findings: options.excess?.[audits - 1] ?? [] }
+    auditExcess: async (_worktree, prompt) => {
+      const round = auditPrompts.push(prompt)
+      return { findings: options.excess?.[round - 1] ?? [] }
     },
     fix: async (_worktree, prompt) => {
       fixPrompts.push(prompt)
@@ -699,7 +699,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     wait: async () => void (did.waits += 1),
   }
   const build = () => buildNextPr(started.claim.prs, started.claim, world, workshop)
-  return { repo, report: await build(), build, prompts, merges, events, eventLines, claim: started.claim, world, workshop, mergedLookups, reviews, fixPrompts, opened, audited: () => audits, reviewPrompts, replies, did, steps, design: () => buildDesign(started.claim.prs, started.claim, world, workshop) }
+  return { repo, report: await build(), build, prompts, merges, events, eventLines, claim: started.claim, world, workshop, mergedLookups, reviews, auditPrompts, fixPrompts, opened, audited: () => auditPrompts.length, reviewPrompts, replies, did, steps, design: () => buildDesign(started.claim.prs, started.claim, world, workshop) }
 }
 
 test('the first PR is implemented on its own branch from the plan section', async () => {
@@ -1062,6 +1062,22 @@ test('a gate run again on the same commit reuses both reviews instead of paying 
 test('a round on a commit left unchanged because every finding was declined is reviewed afresh, not replayed', async () => {
   const { report, reviews } = await buildPr({ breaks: [[P1], []], fix: { dispositions: [{ id: 'B1', action: 'declined', reason: 'not a bug' }] } })
   assert.deepEqual([gateOf(report).state, reviews.length], ['clean', 2])
+})
+
+test('a finding declined in one round is named in later reviews so neither pass raises it again', async () => {
+  const { reviews, auditPrompts } = await buildPr({
+    breaks: [[P1], []],
+    excess: [[EXTRA], []],
+    lines: { added: 40, deleted: 2 },
+    fix: { dispositions: [{ id: 'B1', action: 'declined', reason: 'the spec requires it' }, { id: 'E1', action: 'declined', reason: 'it is load-bearing' }] },
+  })
+  // The first round's reviews carry no prior declines.
+  assert.doesNotMatch(reviews[0], /declined earlier/i)
+  assert.doesNotMatch(auditPrompts[0], /declined earlier/i)
+  // The second round's reviews name both the declined bug and the declined excess item with their reasons,
+  // so the break-it and excess passes do not raise them a second time.
+  assert.match(reviews[1], /App\.swift:10[\s\S]*the spec requires it/)
+  assert.match(auditPrompts[1], /App\.swift:30[\s\S]*it is load-bearing/)
 })
 
 test('a new commit is reviewed again', async () => {
