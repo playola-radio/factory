@@ -51,12 +51,40 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     return gate
   }
   world.store.record({ ...event, at: world.now(), type: 'gate started' })
+  // Findings the fixer declined earlier this run, carried into later rounds' review prompts so neither pass raises an
+  // item already adjudicated against the spec. Without this the excess audit re-flags the same dead-code candidates
+  // every round, re-declined every round, padding the gate until it stops at the round limit over settled questions.
+  // Seeded from the saved report so a gate resumed after `did not run` keeps the declines its earlier rounds made:
+  // otherwise a cached excess pass, keyed by a prompt that carried those declines, would miss and be paid for again.
+  const declined: { where: string; problem: string; reason: string }[] = []
+  const seen = new Set<string>()
+  const noteDeclined = (finding: GateFinding, reason: string) => {
+    const key = `${finding.where}\n${finding.problem}\n${reason}`
+    if (seen.has(key)) return
+    seen.add(key)
+    declined.push({ where: finding.where, problem: finding.problem, reason })
+  }
+  for (const round of report.gate?.rounds ?? []) {
+    for (const disposition of round.fix?.dispositions ?? []) {
+      if (disposition.action !== 'declined') continue
+      const finding = round.findings.find((candidate) => candidate.id === disposition.id)
+      if (finding) noteDeclined(finding, disposition.reason)
+    }
+  }
+  // Empty until the first decline, and then rendered with its own surrounding blank lines, so a run with nothing
+  // declined leaves both review prompts — and their cache keys — byte-for-byte what they were before this block existed.
+  const priorDeclined = () =>
+    declined.length === 0
+      ? ''
+      : `\n\n${renderPrompt('parts/gate-declined', {
+          declined: declined.map((finding) => `- \`${finding.where}\`: ${finding.problem}\n  Declined earlier this review because: ${finding.reason}`).join('\n'),
+        })}\n`
   // A pass is kept by the exact commit, prompt and model it reviewed, so a gate resumed after an interruption reviews
   // each code state once, as an uninterrupted gate would, instead of paying again for reviews it already has. Within
   // one run, a round on a commit already reviewed (every finding declined, nothing committed) reviews it afresh.
   const reviewedThisRun = new Set<string>()
   const review = async <T>(head: string, template: string, run: (prompt: string) => Promise<{ findings: T[] }>): Promise<Pass<T>> => {
-    const prompt = renderPrompt(template, values)
+    const prompt = renderPrompt(template, { ...values, prior_declined: priorDeclined() })
     const key = createHash('sha256').update([head, template, DEFAULT_MODEL.outside, prompt].join('\n')).digest('hex')
     const kept = reviewedThisRun.has(key) ? null : world.store.gatePass<T>(claim.repo, key)
     reviewedThisRun.add(key)
@@ -107,6 +135,11 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const lines = workshop.linesChanged(worktree, before)
     current.fix = { ...fix, ...lines }
     const settled = new Set(fix.dispositions.map((disposition) => disposition.id))
+    for (const disposition of fix.dispositions) {
+      if (disposition.action !== 'declined') continue
+      const finding = findings.find((candidate) => candidate.id === disposition.id)
+      if (finding) noteDeclined(finding, disposition.reason)
+    }
     const problems = [
       ...fix.blockers.map((blocker) => `Blocked: ${blocker}`),
       ...fix.checks.filter((check) => !check.passed).map((check) => `Check failed: ${check.command}`),
