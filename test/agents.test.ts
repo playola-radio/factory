@@ -229,7 +229,7 @@ test('a Claude run that can write gets exactly the skills its repo lists, and th
 test('a Claude run refuses to start when a listed skill is not installed', async (t) => {
   const { call, args } = fakeClaude(t)
 
-  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing/)
+  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing[\s\S]*factory\/setup/)
   assert.throws(args, /ENOENT/)
 })
 
@@ -237,7 +237,7 @@ test('a Claude run refuses to start when a listed skill has no readable SKILL.md
   const { home, call, args } = fakeClaude(t)
   fs.mkdirSync(path.join(home, '.claude', 'skills', 'pfw-testing'), { recursive: true })
 
-  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing/)
+  await assert.rejects(runAgent({ ...call, canWrite: true, skills: ['pfw-testing'] }), /pfw-testing[\s\S]*factory\/setup/)
   assert.throws(args, /ENOENT/)
 })
 
