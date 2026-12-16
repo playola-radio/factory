@@ -142,7 +142,10 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const pushed = workshop.head(worktree) !== github.head
     if (pushed) workshop.push(worktree, branch)
     for (const { item, reply } of answers) workshop.reply(number, item, reply!.reply, reply!.action === 'fixed' && !item.fromOwner)
-    if (pushed && github.reviewBotScore !== null && github.reviewBotScore < RE_REVIEW_BELOW) workshop.requestReview(number)
+    // A non-null score means the repo has a review bot (so requestReview has something to ask). Re-request when the
+    // score is below the bar (to lift it) or — with auto-merge on — whenever the push moved the head, so the new head
+    // gets a fresh bot verdict rather than carrying a stale score the gate's reviewBotReviewedHead would reject forever.
+    if (pushed && github.reviewBotScore !== null && (github.reviewBotScore < RE_REVIEW_BELOW || workshop.autoMergeEnabled())) workshop.requestReview(number)
     review = { ...review, answered: [...review.answered, ...items.filter((item) => item.kind === 'comment').map((item) => item.id)] }
     record('review round', save())
     // After pushing a fix, give GitHub a tick before the next poll so checks (and any re-review) can register —

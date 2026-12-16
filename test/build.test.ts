@@ -1219,9 +1219,20 @@ test('a review round is marked as started before the bot works on it, and its ou
   assert.equal((world.store.artifact(round.artifactId) as PrReport).review?.rounds.length, 1)
 })
 
-for (const [score, reReviews] of [[2, 1], [4, 0], [null, 0]] as const) {
-  test(`a pushed round with a review bot score of ${score ?? 'none'} asks for ${reReviews ? 'another' : 'no other'} review`, async () => {
-    const { did } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: score }, { approved: true }] })
+// With auto-merge off a pushed round is only re-reviewed when the score is below the bar (to try to lift it). With
+// auto-merge on, a pushed fix changes the head, so even an already-good score must be re-requested — otherwise the new
+// head carries no fresh bot verdict and the auto-merge gate's reviewBotReviewedHead can never be satisfied. A null
+// score means no review bot, so no re-review is ever asked (requestReview would have nothing to ask).
+for (const [autoMerge, score, reReviews] of [
+  [false, 2, 1],
+  [false, 4, 0],
+  [false, null, 0],
+  [true, 2, 1],
+  [true, 4, 1],
+  [true, null, 0],
+] as const) {
+  test(`a pushed round (auto-merge ${autoMerge ? 'on' : 'off'}) with a review bot score of ${score ?? 'none'} asks for ${reReviews ? 'another' : 'no other'} review`, async () => {
+    const { did } = await buildPr({ autoMerge, github: [{ items: [BOT_THREAD], reviewBotScore: score }, { approved: true }] })
     assert.deepEqual([did.pushed, did.reReviews], [1, reReviews])
   })
 }
