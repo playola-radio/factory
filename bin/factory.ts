@@ -18,6 +18,7 @@ import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
 import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
 import type { Onboarder } from '../lib/onboard.ts'
+import { gatherRecords, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
 import { requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
@@ -26,6 +27,7 @@ import { designValues, renderPrompt } from '../lib/prompts.ts'
 import { designStatuses } from '../lib/readiness.ts'
 import { readRepoConfig } from '../lib/repoConfig.ts'
 import { readSettings } from '../lib/settings.ts'
+import { readSignatures } from '../lib/signatures.ts'
 import type { Review, Vendor } from '../lib/types.ts'
 
 const USAGE = `Usage:
@@ -54,6 +56,10 @@ const USAGE = `Usage:
   factory sync-preview [--config <path>]
                                   print the body a push would carry, checking every watched repo live on GitHub,
                                   without sending, writing or cloning anything (needs no FACTORY_REPORT_TOKEN)
+  factory metrics [--since <date>] [--until <date>] [--config <path>]
+                                  report what went wrong across the PRs first started in a window (UTC days, YYYY-MM-DD, both
+                                  included; default the last 30 days), how many ran clean and what each merged PR cost;
+                                  writes nothing, so it can run while builds do
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -114,6 +120,24 @@ async function syncPreview(configPath: string): Promise<string> {
   return previewBody(effects)
 }
 
+function metrics(configPath: string, given: { since?: string; until?: string }): string {
+  const window = reportWindow(given, new Date())
+  const signatures = readSignatures(path.join(import.meta.dirname, '..', 'known-signatures.json'))
+  const { records, designEvents } = gatherRecords({
+    eventLog: path.join(HOME, 'events.jsonl'),
+    traceFolder: traceFolderFor({
+      home: HOME,
+      watchText: fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null,
+      homeDir: os.homedir(),
+      repoIdOf: repoIdOfClone,
+    }),
+    outsideLog: path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'outside-voice', 'runs.jsonl'),
+    worktreesDir: path.join(HOME, 'worktrees'),
+    signatures,
+  })
+  return renderReport(summarize(records, designEvents, signatures, window), window)
+}
+
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -124,6 +148,8 @@ async function main() {
       model: { type: 'string' },
       'one-design': { type: 'boolean' },
       'reviewer-model': { type: 'string' },
+      since: { type: 'string' },
+      until: { type: 'string' },
     },
   })
   const [command, ...rest] = positionals
@@ -237,6 +263,10 @@ async function main() {
   }
   if (command === 'sync-preview' && rest.length === 0) {
     console.log(await syncPreview(values.config || path.join(HOME, 'watch.json')))
+    return
+  }
+  if (command === 'metrics' && rest.length === 0) {
+    console.log(metrics(values.config || path.join(HOME, 'watch.json'), { since: values.since, until: values.until }))
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)
