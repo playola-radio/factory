@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,12 +14,13 @@ import { buildDesign, recordingPushFailures } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
 import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
-import { realGithubDeps } from '../lib/github.ts'
+import { failureDetail, realGithubDeps } from '../lib/github.ts'
 import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
 import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
 import type { Onboarder } from '../lib/onboard.ts'
-import { gatherRecords, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
+import { gatherRecords, headline, publishWindow, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
+import { alreadyPublished, publishReport } from '../lib/publish.ts'
 import { requirements } from '../lib/requirements.ts'
 import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
@@ -56,10 +58,12 @@ const USAGE = `Usage:
   factory sync-preview [--config <path>]
                                   print the body a push would carry, checking every watched repo live on GitHub,
                                   without sending, writing or cloning anything (needs no FACTORY_REPORT_TOKEN)
-  factory metrics [--since <date>] [--until <date>] [--config <path>]
+  factory metrics [--since <date>] [--until <date>] [--config <path>] [--publish]
                                   report what went wrong across the PRs first started in a window (UTC days, YYYY-MM-DD, both
                                   included; default the last 30 days), how many ran clean and what each merged PR cost;
-                                  writes nothing, so it can run while builds do
+                                  writes nothing, so it can run while builds do; --publish (default the 7 days ending yesterday)
+                                  instead posts the report to the factory repo's "Weekly run metrics" issue as the bot account
+                                  and records it for the report server, once per window
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -120,8 +124,11 @@ async function syncPreview(configPath: string): Promise<string> {
   return previewBody(effects)
 }
 
-function metrics(configPath: string, given: { since?: string; until?: string }): string {
-  const window = reportWindow(given, new Date())
+async function metrics(configPath: string, given: { since?: string; until?: string }, publish: boolean): Promise<string> {
+  const lastWeek = publish && given.since === undefined && given.until === undefined
+  const window = lastWeek ? publishWindow(new Date()) : reportWindow(given, new Date())
+  const store = diskStore(HOME)
+  if (publish && alreadyPublished(store, window)) return 'already published'
   const signatures = readSignatures(path.join(import.meta.dirname, '..', 'known-signatures.json'))
   const { records, designEvents } = gatherRecords({
     eventLog: path.join(HOME, 'events.jsonl'),
@@ -135,7 +142,18 @@ function metrics(configPath: string, given: { since?: string; until?: string }):
     worktreesDir: path.join(HOME, 'worktrees'),
     signatures,
   })
-  return renderReport(summarize(records, designEvents, signatures, window), window)
+  const summary = summarize(records, designEvents, signatures, window)
+  const text = renderReport(summary, window)
+  if (!publish) return text
+  const repo = repoIdOfClone(path.join(import.meta.dirname, '..'))
+  const GH_TOKEN = await realGithubDeps(readSettings(HOME).githubActor.login).token()
+  // Piped, so what gh prints on a failure reaches the log once, as the error below.
+  const gh = (args: string[], input?: string) => execFileSync('gh', args, { input, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GH_TOKEN } })
+  try {
+    return publishReport({ store, repo, window, text, headline: headline(summary, window), gh, now: new Date().toISOString() })
+  } catch (error) {
+    throw new Error(failureDetail(error))
+  }
 }
 
 async function main() {
@@ -147,6 +165,7 @@ async function main() {
       config: { type: 'string' },
       model: { type: 'string' },
       'one-design': { type: 'boolean' },
+      publish: { type: 'boolean' },
       'reviewer-model': { type: 'string' },
       since: { type: 'string' },
       until: { type: 'string' },
@@ -266,7 +285,7 @@ async function main() {
     return
   }
   if (command === 'metrics' && rest.length === 0) {
-    console.log(metrics(values.config || path.join(HOME, 'watch.json'), { since: values.since, until: values.until }))
+    console.log(await metrics(values.config || path.join(HOME, 'watch.json'), { since: values.since, until: values.until }, values.publish ?? false))
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)
