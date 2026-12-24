@@ -239,7 +239,7 @@ export interface Spread {
 }
 
 export interface Summary {
-  counts: { prs: number; designs: number; merged: number; withClaude: number; withOutside: number; withGate: number }
+  counts: { prs: number; designs: number; merged: number; withClaude: number; withOutside: number }
   incidents: { name: string; prs: number; designs: number }[]
   signatures: { id: string; prs: number; designs: number; fixLocation: string; fix: string }[]
   efficiency: Record<'claudeMinutes' | 'claudeTurns' | 'usd' | 'outsideMinutes' | 'outsideCalls' | 'gateRounds' | 'fixed' | 'declined', Spread>
@@ -283,7 +283,7 @@ export function summarize(records: PrRecord[], designEvents: DesignEvent[], sign
   const usd = sum(withClaude.map((record) => record.claude.usd))
   const usdPerMerged = perMerged(usd, withClaude)
   return {
-    counts: { prs: prs.length, designs: designsOf(prs), merged, withClaude: withClaude.length, withOutside: withOutside.length, withGate: withGate.length },
+    counts: { prs: prs.length, designs: designsOf(prs), merged, withClaude: withClaude.length, withOutside: withOutside.length },
     incidents: INCIDENTS.map((name) => {
       const hit = prs.filter((record) => incidentsOf(record).has(name))
       return { name, prs: hit.length, designs: designsOf([...hit, ...events.filter((event) => DESIGN_INCIDENTS[event.type] === name)]) }
