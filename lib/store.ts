@@ -39,6 +39,7 @@ export interface FactoryEvent {
     | 'review round'
     | 'pr waiting on owner'
     | 'git push failed'
+    | 'metrics report'
     | `pr ${NonNullable<ReviewReport['state']>}`
 }
 
@@ -132,6 +133,13 @@ export interface PrReport {
   review?: ReviewReport
 }
 
+// The weekly report `factory metrics --publish` posted: its window (UTC days, both included) and its text as printed.
+export interface MetricsReport {
+  since: string
+  until: string
+  text: string
+}
+
 // The only place that knows where factory state lives, so it can move off this disk later.
 export interface Store {
   claimFor(repo: string): Claim | null
@@ -143,7 +151,7 @@ export interface Store {
   gatePass<T>(repo: string, key: string): { findings: T[] } | null
   saveGatePass<T>(repo: string, key: string, pass: { findings: T[] }): void
   // With a report, also keeps a copy of it as this event's artifact, until the report server has accepted it.
-  record(event: FactoryEvent, report?: PrReport): void
+  record(event: FactoryEvent, report?: PrReport | MetricsReport): void
   eventLog(): string
   artifact(id: string): object | null
   forgetArtifact(id: string): void
@@ -162,7 +170,7 @@ export function derivedUuid(text: string): string {
 
 export const legacyRunId = (repo: string, design: string, claimedAt: string) => derivedUuid(`run\n${repo}\n${design}\n${claimedAt}`)
 
-function artifactBody(report: PrReport): object {
+function artifactBody(report: (PrReport | MetricsReport) & { worktree?: string }): object {
   const { worktree: _, ...body } = report
   if (Buffer.byteLength(JSON.stringify(body)) <= MAX_ARTIFACT_BYTES) return body
   return { omitted: 'The full report was over 256 KiB, the most the report server keeps.' }

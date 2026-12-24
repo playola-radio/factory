@@ -45,7 +45,7 @@ export interface SyncEffects {
 
 interface Artifact {
   id: string
-  kind: 'pr_report'
+  kind: 'pr_report' | 'metrics_report'
   at: string
   body: object
 }
@@ -106,7 +106,7 @@ function readArtifact(store: Store, event: LoggedEvent): Artifact | null {
   const id = event.artifactId
   if (!id) return null
   const body = store.artifact(id)
-  return body && { id, kind: 'pr_report', at: event.at, body }
+  return body && { id, kind: event.type === 'metrics report' ? 'metrics_report' : 'pr_report', at: event.at, body }
 }
 
 // One push built from one full read of the state, carrying the oldest history the report server has not accepted yet.

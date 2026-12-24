@@ -204,10 +204,12 @@ Types today:
   `gate did not run`, `gate fix failed`.
 - The pull request: `pr opened`, `review started`, `review round`, `pr waiting on owner`, `pr merged`, `pr closed`,
   `git push failed`.
+- The factory's weekly report: `metrics report`. It is not a build, so do not show it as one: its `repo` is the
+  factory's own, its `design` is always `weekly-metrics`, and its `runId` is shared by every report of the same window.
 
 ### Artifacts: the reports behind events
 
-A copy of the factory's report on a PR, taken as an event was recorded. A report never changes once sent, and the
+A copy of the factory's report on a PR, or of its weekly metrics report, taken as an event was recorded. A report never changes once sent, and the
 factory deletes its copy once accepted, so the server's is the one that lasts. Recordings and screenshots stay on
 GitHub; a report holds only their addresses.
 
@@ -215,7 +217,7 @@ GitHub; a report holds only their addresses.
 |---|---|---|
 | `artifacts` | array, ≤ 50 | The reports this push's events point to; may be empty. |
 | `.id` | UUID, unique within `artifacts` | Today the same as the id of its event. |
-| `.kind` | string, 1–40 chars | `pr_report` today. |
+| `.kind` | string, 1–40 chars | Today `pr_report`, or `metrics_report` on a `metrics report` event. |
 | `.at` | UTC time | When the report was taken: its event's `at`. |
 | `.body` | object, at most 256 KiB (262,144 bytes) as UTF-8 JSON | The report. Store it as sent. |
 
@@ -235,6 +237,13 @@ ones are absent until the PR gets that far.
 | `pullRequest` (optional) | The GitHub pull request's `number` and `url`. |
 | `evidence` (optional) | The evidence posted to it: `comment`, and the recordings in it as `files` (`file`, `kind` of `functional` or `visual`, `caption`, `url`), empty when it showed only interface changes. |
 | `review` (optional) | Its reviews: `state` (`merged`, `closed` or `fix failed`, absent while open), `problems`, `answered` (ids of the owner's comments already answered), and `rounds` (`summary`, `replies` of `id`, `action` of `fixed`, `declined` or `answered`, `reply`; `checks`, `blockers`, `head`, `forBots`). |
+
+A `metrics_report` body (`MetricsReport` in `lib/store.ts`) is what `factory metrics --publish` posted for one week:
+
+| Field | Meaning |
+|---|---|
+| `since`, `until` | The window's first and last day, as `YYYY-MM-DD` UTC days, both included. |
+| `text` | The report exactly as printed: plain text laid out in columns, so show it in a fixed-width font. |
 
 A report over 256 KiB is sent as `{ "omitted": "<why>" }` instead.
 

@@ -113,6 +113,19 @@ test('a rejected push is sent in the next push like any other event', async () =
   assert.deepEqual(push.body.artifacts, [])
 })
 
+test('a weekly metrics report is sent as its own kind of artifact, beside a PR report', async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  const at = '2026-12-28T14:00:03.120Z'
+  const report = { since: '2026-12-21', until: '2026-12-27', text: 'factory metrics: PRs first started 2026-12-21 to 2026-12-27 (UTC)\n\nTotals (n = 0 PRs)' }
+  record(store, 'pr opened', REPORT)
+  store.record({ at, repo: 'playola-radio/factory', design: 'weekly-metrics', runId: RUN, type: 'metrics report' }, report)
+  const [push] = (await run({ store })).pushes
+  const [opened, { id, ...weekly }] = push.body.events
+  assert.deepEqual(weekly, { runId: RUN, at, repo: 'playola-radio/factory', design: 'weekly-metrics', pr: null, type: 'metrics report', artifactId: id })
+  assert.deepEqual(push.body.artifacts.map(({ id, kind }) => [id, kind]), [[opened.id, 'pr_report'], [id, 'metrics_report']])
+  assert.deepEqual(push.body.artifacts[1], { id, kind: 'metrics_report', at, body: report })
+})
+
 test('with nothing new, a heartbeat with the latest state still goes every minute', async () => {
   const { pushes } = await run({ seconds: 130 })
   assert.deepEqual(pushes.map((push) => push.at), [0, 60, 120])
