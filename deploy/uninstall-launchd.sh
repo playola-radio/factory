@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Unloads and removes both launchd agents. Safe to run again: missing labels and files are ignored.
+# Unloads and removes the three launchd agents. Safe to run again: missing labels and files are ignored.
 set -euo pipefail
 
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-LABELS=(com.playola.factory-watch com.playola.factory-updater)
+LABELS=(com.playola.factory-watch com.playola.factory-updater com.playola.factory-metrics)
 
 for label in "${LABELS[@]}"; do
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
