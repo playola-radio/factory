@@ -171,8 +171,8 @@ pauses the repo: free up space, then restart the watcher.
 ## Run metrics
 
 `factory metrics` reports on the PRs first started in a window: `--since` and `--until` are UTC days, both included,
-and the default is the last 30 days. It reads only what the factory already keeps, calls no model and writes nothing,
-so it can run while builds do (`--publish`, below, is the exception). It shows:
+and the default is the last 30 days. It reads only what the factory already keeps, calls no model and, without
+`--publish` (below), writes nothing, so it can run while builds do. It shows:
 
 - how many PRs ran clean, and why each other one did not;
 - agent-hours and dollars per merged PR, and the median and p90 of each PR's time, turns and gate rounds;
