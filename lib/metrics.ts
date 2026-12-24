@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { Signature } from './signatures.ts'
-import { runTracesDir } from './sync.ts'
+import { runTracesDir, sharedTraceDirs } from './sync.ts'
 import { loadWatchConfig } from './watch.ts'
 
 // What `factory metrics` reports: gathered from the files the factory already keeps, then summed up and printed. It
@@ -210,9 +210,15 @@ export function gatherRecords({ eventLog, traceFolder, outsideLog, worktreesDir,
     if (Object.hasOwn(PR_INCIDENTS, type)) record.incidents.add(PR_INCIDENTS[type])
   }
 
+  const folders = new Map<string, string>()
+  const keyOf = ({ repo, design }: PrRecord) => `${repo.toLowerCase()}\n${design}`
+  for (const record of records.values()) folders.set(keyOf(record), traceFolder(record.repo, record.design))
+  // Two repos whose clones have the same folder name mix their traces, so neither one's figures can be known.
+  const shared = sharedTraceDirs([...folders.values()])
   const listings = new Map<string, string[]>()
   for (const record of records.values()) {
-    const folder = traceFolder(record.repo, record.design)
+    const folder = folders.get(keyOf(record))!
+    if (shared.has(folder)) continue
     let files = listings.get(folder)
     if (!files) {
       files = fs.existsSync(folder) ? fs.readdirSync(folder) : []

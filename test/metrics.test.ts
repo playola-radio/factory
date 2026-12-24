@@ -39,8 +39,8 @@ function factory() {
   const outsideLog = path.join(state, 'outside-voice', 'runs.jsonl')
   const worktreesDir = path.join(home, 'worktrees')
   const traceFolder = traceFolderFor({ home, watchText: null, homeDir: '/none', repoIdOf: () => '' })
-  const event = (type: string, at: string, pr?: number, design = DESIGN) =>
-    fs.appendFileSync(eventLog, line({ id: 'e', runId: 'r', repo: 'owner/app', design, ...(pr && { pr }), at, type }))
+  const event = (type: string, at: string, pr?: number, design = DESIGN, repo = 'owner/app') =>
+    fs.appendFileSync(eventLog, line({ id: 'e', runId: 'r', repo, design, ...(pr && { pr }), at, type }))
   return {
     home,
     state,
@@ -155,6 +155,24 @@ test("traces are found under the watched clone's folder name, and under the GitH
   assert.equal(folder('owner/app', DESIGN), '/f/runs/app-001-first-build/traces')
   const unwatched = traceFolderFor({ home: '/f', watchText: null, homeDir: '/home/me', repoIdOf })
   assert.equal(unwatched('playola-radio/factory', DESIGN), '/f/runs/factory-001-first-build/traces')
+})
+
+test('traces two repos share count for neither, and other designs still count', () => {
+  const f = factory()
+  f.started(1)
+  f.event('pr started', '2026-12-10T12:00:00.000Z', 1, DESIGN, 'fork/app')
+  f.trace('implement-pr-1.jsonl', bash('grep', GLOB_ERROR) + result())
+  f.trace('gate-pr-1-round-1-excess.last-message.json', '{}')
+  for (const pr of [1, 2]) {
+    f.started(pr, '2026-12-10T12:00:00.000Z', '002-second')
+    f.trace(`implement-pr-${pr}.jsonl`, result(), '002-second')
+  }
+  const summary = f.summary()
+  assert.equal(summary.counts.prs, 4)
+  assert.deepEqual(summary.verdicts.map(({ design, pr }) => [design, pr]), [['002-second', 1], ['002-second', 2]])
+  assert.equal(summary.efficiency.usd.n, 2)
+  assert.equal(summary.efficiency.gateRounds.n, 0)
+  assert.deepEqual(hits(summary), [])
 })
 
 test('cost is the total over every PR divided by the merged ones', () => {
