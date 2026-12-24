@@ -35,6 +35,7 @@ factory status <repo-path>                     # which designs are ready to buil
 factory finalize <repo-path>                   # check and finish a design's implementation plan
 factory build <repo-path> --base <branch>      # build the next design into PRs
 factory abandon <repo-path>                    # give up the design in progress
+factory metrics [--since <date>] [--until <date>]  # what went wrong across past runs, and what each merged PR cost
 ```
 
 `factory build` needs `--base` unless a build is already in progress, which carries on with its own base. Run
@@ -166,6 +167,25 @@ bytes), e.g. `FACTORY_MIN_FREE_GB=40 factory build <repo-path> --base <branch>`.
 
 Under `factory watch`, a non-zero exit pauses that repo until the watcher restarts, so a low-disk refusal
 pauses the repo: free up space, then restart the watcher.
+
+## Run metrics
+
+`factory metrics` reports on the PRs first started in a window: `--since` and `--until` are UTC days, both included,
+and the default is the last 30 days. It reads only what the factory already keeps, calls no model and writes nothing,
+so it can run while builds do. It shows:
+
+- how many PRs ran clean, and why each other one did not;
+- agent-hours and dollars per merged PR, and the median and p90 of each PR's time, turns and gate rounds;
+- incidents (a rejected push, a failed gate, a PR started more than once), each counted once per PR and design;
+- known environment friction, with where the fix belongs and what it is.
+
+Dollars are API-equivalent: the factory runs on flat-rate plans, so they measure how much of a plan was used, not money
+spent. To see whether a fix helped, run it once with `--until` the day before the fix merged and once with `--since` the
+day it merged.
+
+The friction patterns are in [`known-signatures.json`](known-signatures.json); add one by pull request, quoting the real
+error line. They are matched only against the output of the agents' own shell commands.
+[docs/run-scoring-roadmap.md](docs/run-scoring-roadmap.md) has the measurements behind the report and what comes next.
 
 ## Reporting to a report server
 

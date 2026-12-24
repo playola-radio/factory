@@ -103,6 +103,16 @@ test('only history the report server has not yet accepted is sent, and accepted 
   assert.equal(store.artifact(String(pushes[0].body.events[0].id)), null)
 })
 
+test('a rejected push is sent in the next push like any other event', async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  store.record({ at: '2026-11-23T11:30:00.000Z', repo: 'owner/app', design: '001-first', runId: RUN, pr: 1, type: 'git push failed' })
+  const [push] = (await run({ store })).pushes
+  const [{ id: _, ...sent }, ...others] = push.body.events
+  assert.deepEqual(sent, { runId: RUN, at: '2026-11-23T11:30:00.000Z', repo: 'owner/app', design: '001-first', pr: 1, type: 'git push failed', artifactId: null })
+  assert.deepEqual(others, [])
+  assert.deepEqual(push.body.artifacts, [])
+})
+
 test('with nothing new, a heartbeat with the latest state still goes every minute', async () => {
   const { pushes } = await run({ seconds: 130 })
   assert.deepEqual(pushes.map((push) => push.at), [0, 60, 120])

@@ -28,6 +28,27 @@ export const NEEDS_OWNER = 'needs owner:'
 // The progress suffix a PR was opened under; its total is whatever the plan's length was then, so it is dropped before titles are compared.
 const PROGRESS_SUFFIX = / \(PR \d+\/\d+\)$/
 
+// The workshop with every push GitHub refuses recorded as an event, including the push `openPullRequest` makes through
+// `this`. The error still reaches the caller, so a failed push stops the build as before.
+export function recordingPushFailures(workshop: Workshop, world: World, claim: Claim): Workshop {
+  return {
+    ...workshop,
+    push(worktree, branch) {
+      try {
+        workshop.push(worktree, branch)
+      } catch (error) {
+        const pr = branch.match(/\/pr-(\d+)$/)?.[1]
+        try {
+          world.store.record({ repo: claim.repo, design: claim.design, runId: claim.runId, ...(pr && { pr: Number(pr) }), at: world.now(), type: 'git push failed' })
+        } catch {
+          // Why the push failed matters more than the event, so an event that cannot be written never hides it.
+        }
+        throw error
+      }
+    },
+  }
+}
+
 // Builds PR after PR, each cut from the base branch once the one before it has merged there.
 export async function buildDesign(prs: PlannedPr[], claim: Claim, world: World, workshop: Workshop): Promise<PrBuildReport> {
   for (;;) {
