@@ -14,7 +14,7 @@ export interface Claim {
   runId: string
 }
 
-// The `id` and `artifactId` are set by the store as it writes the line.
+// The `id` is set by the store as it writes the line, and so is the `artifactId` unless the report was saved beforehand.
 export interface FactoryEvent {
   id?: string
   runId: string
@@ -39,6 +39,7 @@ export interface FactoryEvent {
     | 'review round'
     | 'pr waiting on owner'
     | 'git push failed'
+    | 'metrics report'
     | `pr ${NonNullable<ReviewReport['state']>}`
 }
 
@@ -132,6 +133,13 @@ export interface PrReport {
   review?: ReviewReport
 }
 
+// The weekly report `factory metrics --publish` posted: its window (UTC days, both included) and its text as printed.
+export interface MetricsReport {
+  since: string
+  until: string
+  text: string
+}
+
 // The only place that knows where factory state lives, so it can move off this disk later.
 export interface Store {
   claimFor(repo: string): Claim | null
@@ -142,8 +150,10 @@ export interface Store {
   // A review pass's result, kept by the code, prompt and model it reviewed so a resumed gate does not pay for it twice.
   gatePass<T>(repo: string, key: string): { findings: T[] } | null
   saveGatePass<T>(repo: string, key: string, pass: { findings: T[] }): void
-  // With a report, also keeps a copy of it as this event's artifact, until the report server has accepted it.
-  record(event: FactoryEvent, report?: PrReport): void
+  // Keeps a copy of a report until the report server has accepted it, and returns the artifact id to record an event with.
+  saveReport(report: PrReport | MetricsReport): string
+  // With a report, also saves it as this event's artifact; when that fails, the event is still recorded, without one.
+  record(event: FactoryEvent, report?: PrReport | MetricsReport): void
   eventLog(): string
   artifact(id: string): object | null
   forgetArtifact(id: string): void
@@ -162,7 +172,7 @@ export function derivedUuid(text: string): string {
 
 export const legacyRunId = (repo: string, design: string, claimedAt: string) => derivedUuid(`run\n${repo}\n${design}\n${claimedAt}`)
 
-function artifactBody(report: PrReport): object {
+function artifactBody(report: (PrReport | MetricsReport) & { worktree?: string }): object {
   const { worktree: _, ...body } = report
   if (Buffer.byteLength(JSON.stringify(body)) <= MAX_ARTIFACT_BYTES) return body
   return { omitted: 'The full report was over 256 KiB, the most the report server keeps.' }
@@ -213,20 +223,23 @@ export function diskStore(home: string): Store {
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(pass))
       fs.renameSync(`${file}.tmp`, file)
     },
-    record(event, report) {
+    saveReport(report) {
       const id = randomUUID()
-      let artifactId: string | undefined
+      fs.mkdirSync(path.dirname(artifactFile(id)), { recursive: true })
+      fs.writeFileSync(artifactFile(id), JSON.stringify(artifactBody(report)))
+      return id
+    },
+    record(event, report) {
+      let { artifactId } = event
       if (report) {
         try {
-          fs.mkdirSync(path.dirname(artifactFile(id)), { recursive: true })
-          fs.writeFileSync(artifactFile(id), JSON.stringify(artifactBody(report)))
-          artifactId = id
+          artifactId = this.saveReport(report)
         } catch (error) {
           console.error('Could not save report copy:', error)
         }
       }
       fs.mkdirSync(home, { recursive: true })
-      fs.appendFileSync(eventsFile, `${JSON.stringify({ id, ...event, ...(artifactId && { artifactId }) })}\n`)
+      fs.appendFileSync(eventsFile, `${JSON.stringify({ id: artifactId ?? randomUUID(), ...event, ...(artifactId && { artifactId }) })}\n`)
     },
     eventLog() {
       return fs.existsSync(eventsFile) ? fs.readFileSync(eventsFile, 'utf8') : ''

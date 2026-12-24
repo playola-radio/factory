@@ -49,6 +49,16 @@ test('an event recorded with a report keeps a copy of it, without the worktree p
   assert.deepEqual(store.artifact(event.id), withoutWorktree)
 })
 
+test('a weekly metrics report is kept whole', () => {
+  const dir = home()
+  const store = diskStore(dir)
+  const report = { since: '2026-12-21', until: '2026-12-27', text: 'factory metrics: …\n\nTotals' }
+  store.record({ at: '2026-12-28T14:00:00.000Z', repo: 'owner/factory', design: 'weekly-metrics', runId: RUN, type: 'metrics report' }, report)
+  const [event] = lines(dir)
+  assert.equal(event.artifactId, event.id)
+  assert.deepEqual(store.artifact(event.id), report)
+})
+
 test('a report too big for the report server is kept as a short stub instead', () => {
   const dir = home()
   const store = diskStore(dir)

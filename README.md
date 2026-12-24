@@ -171,8 +171,8 @@ pauses the repo: free up space, then restart the watcher.
 ## Run metrics
 
 `factory metrics` reports on the PRs first started in a window: `--since` and `--until` are UTC days, both included,
-and the default is the last 30 days. It reads only what the factory already keeps, calls no model and writes nothing,
-so it can run while builds do. It shows:
+and the default is the last 30 days. It reads only what the factory already keeps, calls no model and, without
+`--publish` (below), writes nothing, so it can run while builds do. It shows:
 
 - how many PRs ran clean, and why each other one did not;
 - agent-hours and dollars per merged PR, and the median and p90 of each PR's time, turns and gate rounds;
@@ -186,6 +186,11 @@ day it merged.
 The friction patterns are in [`known-signatures.json`](known-signatures.json); add one by pull request, quoting the real
 error line. They are matched only against the output of the agents' own shell commands.
 [docs/run-scoring-roadmap.md](docs/run-scoring-roadmap.md) has the measurements behind the report and what comes next.
+
+Every Monday at 08:00 the last 7 days' report is posted as a comment on the factory repo's "Weekly run metrics" issue, so
+GitHub emails whoever watches it, and sent to the report server. That is `factory metrics --publish`, which posts each
+window only once; `deploy/install-launchd.sh` installs the job that runs it (see
+[deploy/README.md](deploy/README.md) for when to).
 
 ## Reporting to a report server
 

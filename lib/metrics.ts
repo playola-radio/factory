@@ -55,6 +55,8 @@ type Json = Record<string, unknown>
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DEFAULT_DAYS = 30
+const PUBLISHED_DAYS = 7
+const HEADLINE_SIGNATURES = 3
 
 const DISK_REFUSAL = 'disk refusal'
 const ABANDONED = 'design abandoned'
@@ -97,6 +99,11 @@ export function reportWindow(given: { since?: string; until?: string }, today: D
   return { since, until }
 }
 
+// The week a publish reports on: the 7 UTC days ending the day before.
+export function publishWindow(today: Date): Window {
+  return { since: dayOf(today.getTime() - PUBLISHED_DAYS * DAY_MS), until: dayOf(today.getTime() - DAY_MS) }
+}
+
 // Where a design's Claude traces are. They sit under the clone's folder name, which watch.json gives; a repo it does not
 // name (or whose clone cannot be read) falls back to its GitHub name.
 export function traceFolderFor({ home, watchText, homeDir, repoIdOf }: { home: string; watchText: string | null; homeDir: string; repoIdOf: (repoPath: string) => string }): Sources['traceFolder'] {
@@ -116,7 +123,7 @@ function readLines(file: string): string[] {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : []
 }
 
-function parseObject(line: string): Json | null {
+export function parseObject(line: string): Json | null {
   try {
     const parsed = JSON.parse(line)
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : null
@@ -325,6 +332,21 @@ const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 
 const show = (value: number | null, digits = 0) => (value === null ? '—' : value.toFixed(digits))
 const showUsd = (value: number | null) => (value === null ? '—' : `$${value.toFixed(2)}`)
 
+function cleanRate({ clean, verdicts }: Summary): string {
+  const percent = verdicts.length === 0 ? '—' : `${Math.round((100 * clean) / verdicts.length)}%`
+  return `${clean} of ${verdicts.length} (${percent})`
+}
+
+// The one line that opens a published report.
+export function headline(summary: Summary, window: Window): string {
+  const top = summary.signatures
+    .filter(({ prs }) => prs > 0)
+    .sort((a, b) => b.prs - a.prs || (a.id < b.id ? -1 : 1))
+    .slice(0, HEADLINE_SIGNATURES)
+    .map(({ id, prs }, index) => `${id} (${index === 0 ? counted(prs, 'PR') : prs})`)
+  return `**${window.since} to ${window.until}:** clean runs ${cleanRate(summary)} · ${counted(summary.counts.merged, 'PR')} merged · top friction: ${top.join(', ') || 'none'}`
+}
+
 // Lines up every column but the last, which may be long.
 function table(rows: string[][]): string[] {
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)))
@@ -332,10 +354,9 @@ function table(rows: string[][]): string[] {
 }
 
 export function renderReport(summary: Summary, window: Window): string {
-  const { counts, efficiency, perMerged, clean, verdicts } = summary
+  const { counts, efficiency, perMerged, verdicts } = summary
   const prs = counted(counts.prs, 'PR')
   const notClean = verdicts.filter(({ reasons }) => reasons.length > 0).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
-  const percent = verdicts.length === 0 ? '—' : `${Math.round((100 * clean) / verdicts.length)}%`
   const row = (label: string, { n, median, p90 }: Spread, format: (value: number | null) => string, note = '') => [label, format(median), format(p90), String(n), note]
   const whole = (value: number | null) => show(value)
   const tenths = (value: number | null) => show(value, 1)
@@ -346,7 +367,7 @@ export function renderReport(summary: Summary, window: Window): string {
     ],
     [
       `Clean runs (n = ${counted(counts.withClaude, 'PR')} with Claude traces)`,
-      `  Clean runs: ${clean} of ${verdicts.length} (${percent})`,
+      `  Clean runs: ${cleanRate(summary)}`,
       ...notClean.map(({ repo, design, pr, reasons }) => `  ${repo} ${design} PR ${pr}: ${reasons.join(', ')}`),
     ],
     [

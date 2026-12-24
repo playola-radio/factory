@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders the two launchd plists with this machine's paths and loads them. Safe to run again: it boots out an
+# Renders the three launchd plists with this machine's paths and loads them. Safe to run again: it boots out an
 # existing copy of each label before loading. Writes nothing outside ~/Library/LaunchAgents and $FACTORY_HOME.
 set -euo pipefail
 
@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 FACTORY_HOME="${FACTORY_HOME:-$HOME/.factory}"
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-LABELS=(com.playola.factory-watch com.playola.factory-updater)
+LABELS=(com.playola.factory-watch com.playola.factory-updater com.playola.factory-metrics)
 
 mkdir -p "$AGENTS_DIR" "$FACTORY_HOME"
 
@@ -36,6 +36,6 @@ for label in "${LABELS[@]}"; do
 done
 
 echo
-echo "Done. Watcher log: $FACTORY_HOME/watch.log   Updater log: $FACTORY_HOME/updater.log"
+echo "Done. Watcher log: $FACTORY_HOME/watch.log   Updater log: $FACTORY_HOME/updater.log   Metrics log: $FACTORY_HOME/metrics.log"
 echo "Before it can do anything, create $FACTORY_HOME/watch.json (the repos to watch)."
-echo "If the agents need extra PATH/env, create $FACTORY_HOME/env (sourced by run-watch.sh; not in the repo)."
+echo "If the agents need extra PATH/env, create $FACTORY_HOME/env (sourced by run-watch.sh and run-metrics.sh; not in the repo)."
