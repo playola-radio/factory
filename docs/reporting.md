@@ -176,7 +176,7 @@ The first that applies:
 | `done` | The design finished in the last 24 hours. |
 | `needs_you` | The watcher paused the repo with exit code 2, no build is running on it, and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason names the `Answers.md` to commit. |
 | `stopped` | The watcher paused the repo because its build exited non-zero, and no build is running on it now (a live process holding its `build.pid` lock, such as a `factory build` started by hand during the cooldown, means one is). |
-| `needs_you` | The current PR's latest event, leaving out `pr needs attention`, is `pr waiting on owner`. |
+| `needs_you` | The current PR's latest event, leaving out `pr needs attention` and `git push failed`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more, and the build has not written to any of its agent traces in the last five minutes (a long phase such as implementing emits no event but keeps writing its trace, so that still counts as running). |
 | `running` | Anything else. |
 
@@ -202,7 +202,8 @@ Types today:
 - Implementing a PR: `pr started`, `pr implemented`, `pr needs attention`.
 - The review gate: `gate started`, `gate pass cached`, `gate clean`, `gate stopped at round limit`,
   `gate did not run`, `gate fix failed`.
-- The pull request: `pr opened`, `review started`, `review round`, `pr waiting on owner`, `pr merged`, `pr closed`.
+- The pull request: `pr opened`, `review started`, `review round`, `pr waiting on owner`, `pr merged`, `pr closed`,
+  `git push failed`.
 
 ### Artifacts: the reports behind events
 

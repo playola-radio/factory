@@ -38,6 +38,7 @@ export interface FactoryEvent {
     | 'review started'
     | 'review round'
     | 'pr waiting on owner'
+    | 'git push failed'
     | `pr ${NonNullable<ReviewReport['state']>}`
 }
 

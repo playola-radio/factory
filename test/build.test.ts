@@ -11,7 +11,7 @@ import { readDesign } from '../lib/design.ts'
 import { runGate } from '../lib/gate.ts'
 import { watchPr } from '../lib/review.ts'
 import { recordApprovedPlan } from '../lib/readiness.ts'
-import { answersHash, buildDesign, buildNextPr, DEMO_OFF, NEEDS_OWNER, ownerBlocker, pullRequestTitle } from '../lib/implement.ts'
+import { answersHash, buildDesign, buildNextPr, DEMO_OFF, NEEDS_OWNER, ownerBlocker, pullRequestTitle, recordingPushFailures } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
 import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
@@ -1922,6 +1922,40 @@ test('status still lists a planned design as buildable when the config is valid'
     fs.writeFileSync(path.join(clone, 'factory', 'config.json'), '{ "approver": "someone", "reviewBot": null }')
   })
   assert.deepEqual(JSON.parse(status().stdout), [{ design: '001-first', buildable: true, reasons: [] }])
+})
+
+const PUSH_CLAIM: Claim = { repo: 'owner/app', design: '007-x', base: 'main', startedAt: '2026-11-17T00:00:00.000Z', prs: ONE_PR, runId: '98093cbb-16c0-43a9-b026-cc9b1d91c47a' }
+
+test('a push GitHub rejects is recorded with its PR, and the error still reaches the build', () => {
+  const { world, eventLines } = setup([])
+  const rejected = new Error('refusing to allow an OAuth App to create or update workflow')
+  const workshop = recordingPushFailures({ push: () => { throw rejected } } as unknown as Workshop, world, PUSH_CLAIM)
+  assert.throws(() => workshop.push('/w', 'factory/007-x/pr-2'), (error) => error === rejected)
+  const [{ id: _, ...event }, ...others] = eventLines()
+  assert.deepEqual(event, { repo: 'owner/app', design: '007-x', runId: PUSH_CLAIM.runId, pr: 2, at: '2026-11-17T00:00:00.000Z', type: 'git push failed' })
+  assert.deepEqual(others, [])
+})
+
+test('a push rejected while opening a pull request is recorded too', () => {
+  const { world, eventLines } = setup([])
+  const fake = {
+    push: () => { throw new Error('rejected') },
+    openPullRequest(this: Workshop, worktree: string, branch: string) {
+      this.push(worktree, branch)
+      return { number: 7, url: 'https://example/7' }
+    },
+  } as unknown as Workshop
+  assert.throws(() => recordingPushFailures(fake, world, PUSH_CLAIM).openPullRequest('/w', 'factory/007-x/pr-1', 'main', 'title', 'body'), /rejected/)
+  assert.deepEqual(eventLines().map(({ type, pr }) => [type, pr]), [['git push failed', 1]])
+})
+
+test('a push that succeeds records nothing', () => {
+  const { world } = setup([])
+  const pushed: string[][] = []
+  const fake = { push: (...args: string[]) => void pushed.push(args) } as unknown as Workshop
+  recordingPushFailures(fake, world, PUSH_CLAIM).push('/w', 'factory/007-x/pr-2')
+  assert.deepEqual(pushed, [['/w', 'factory/007-x/pr-2']])
+  assert.equal(world.store.eventLog(), '')
 })
 
 test('acquireLock writes this process as the owner when no build holds the lock', () => {

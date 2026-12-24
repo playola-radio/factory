@@ -80,6 +80,13 @@ test('a PR the bot starts reviewing again no longer needs the owner', () => {
   assert.deepEqual([build.status, build.currentStage], ['running', 3])
 })
 
+test('a rejected push leaves the build at the stage it was in', () => {
+  const events = [event('review round', '2026-11-21T18:34:00.000Z', 2), event('git push failed', '2026-11-21T18:35:00.000Z', 2)]
+  const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds
+  assert.equal(build.currentStage, 3)
+  assert.equal(build.stages[build.currentStage], 'Reviewers')
+})
+
 test('a build with nothing new for over an hour shows no progress and for how long', () => {
   const events = [event('pr started', '2026-11-21T17:30:00.000Z', 1)]
   const [build] = snapshot([watched()], events, NOW).builds

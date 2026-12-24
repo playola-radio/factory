@@ -9,7 +9,7 @@ import { readDesign } from '../lib/design.ts'
 import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { abandon, acquireLock, finish, isAlive, realWorld, startOrResume } from '../lib/build.ts'
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
-import { buildDesign } from '../lib/implement.ts'
+import { buildDesign, recordingPushFailures } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
 import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
@@ -179,7 +179,8 @@ async function main() {
       }
       const runDir = path.join(HOME, 'runs', `${path.basename(repo)}-${report.design}-build`)
       console.error(`${report.state}: ${report.design} on ${base}. Agent traces: ${runDir}/traces`)
-      const pr = await buildDesign(report.claim.prs, report.claim, world, realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude, config, githubActor))
+      const workshop = realWorkshop(repo, world.repoId, worktreesDir, runDir, values.model || DEFAULT_MODEL.claude, config, githubActor)
+      const pr = await buildDesign(report.claim.prs, report.claim, world, recordingPushFailures(workshop, world, report.claim))
       console.log(JSON.stringify({ design: report.design, base, ...pr }, null, 2))
       if (pr.state !== 'all PRs merged') {
         process.exitCode = 2
