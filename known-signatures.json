@@ -1,0 +1,50 @@
+[
+  {
+    "id": "zsh-unquoted-glob",
+    "pattern": "no matches found: --include=",
+    "fixLocation": "factory",
+    "fix": "Tell agents in the factory's prompts that their shell is zsh, so globs need quotes: --include='*.ts'."
+  },
+  {
+    "id": "long-tmpdir-socket",
+    "pattern": "Error: listen EINVAL",
+    "fixLocation": "factory",
+    "fix": "Give each build a shorter TMPDIR, so a socket path under it fits macOS's 104-byte limit."
+  },
+  {
+    "id": "playwright-cli-missing",
+    "pattern": "playwright-cli not found",
+    "fixLocation": "host",
+    "fix": "Install playwright-cli on the factory Mac where the watcher's PATH can find it."
+  },
+  {
+    "id": "gnu-timeout-missing",
+    "pattern": "command not found: timeout",
+    "fixLocation": "host",
+    "fix": "Install GNU coreutils on the factory Mac (brew install coreutils) with timeout on the watcher's PATH."
+  },
+  {
+    "id": "simulator-app-missing",
+    "pattern": "Unable to find application named 'Simulator'",
+    "fixLocation": "host",
+    "fix": "Make Simulator.app from the selected Xcode findable by name on the factory Mac, so open -a Simulator works."
+  },
+  {
+    "id": "xcode-macro-validation",
+    "pattern": "must be enabled before it can be used",
+    "fixLocation": "repo",
+    "fix": "Pass -skipMacroValidation and -skipPackagePluginValidation to xcodebuild in the repo's documented build and test commands."
+  },
+  {
+    "id": "worktree-hooks-setup",
+    "pattern": "doesn't appear to be a git repository",
+    "fixLocation": "repo",
+    "fix": "Make the repo's git hook setup work in a worktree, where .git is a file instead of a folder."
+  },
+  {
+    "id": "owner-shell-alias-leak",
+    "pattern": "defining function based on alias",
+    "fixLocation": "factory",
+    "fix": "Start agents' shells without the owner's zsh aliases and functions."
+  }
+]
