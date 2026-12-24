@@ -47,7 +47,11 @@ None: `factory metrics` is a command-line report, and no screen changes.
      - `pattern` (a JavaScript regular expression)
      - `fixLocation` (`host`, `repo` or `factory`)
      - `fix` (one line)
-   - **Where patterns apply:** tool results in Claude step traces only. Prompts, the agent's own text, and files it reads into a prompt are skipped, and the patterns quote the real error (`Error: listen EINVAL`, not just `EINVAL`), because agents often read docs that mention an error without hitting it.
+   - **Where patterns apply:** only the output of the agent's own shell commands (`Bash` results) in Claude step traces. Agents read documents that quote errors they never hit, and the design folder and the signature list quote every pattern, so these are skipped:
+     - results of `Read`, `Grep` and the other tools;
+     - Bash commands that name `factory/ready/`, `factory/done/`, `known-signatures.json` or `docs/run-scoring-roadmap.md`;
+     - prompts, and the agent's own text.
+   - **How patterns are written:** each quotes the real error line (`Error: listen EINVAL`, not just `EINVAL`), so a doc describing the problem in other words doesn't match.
    - **Who can change it:** it is part of the factory, never of a target repo, so a repo cannot soften how its own runs are read.
    - **Seeds:** the eight signatures the hand-scoring found (roadmap, "What the data says").
    - **Invalid file:** the command stops and names the bad entry.

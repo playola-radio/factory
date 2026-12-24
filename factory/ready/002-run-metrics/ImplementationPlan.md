@@ -48,10 +48,14 @@ A push GitHub rejects during a build is now recorded as a `git push failed` even
   - **Design events:** `build refused for space`, `design abandoned`, and any `git push failed` without a `pr`, as `{ repo, design, type, at }`.
   - **`gatherRecords({ eventLog, traceFolder, outsideLog, worktreesDir, signatures })`:**
     - It parses each event line and skips any line that is not JSON. A missing `events.jsonl` or outside log counts as empty.
-    - For each record, it reads that PR's Claude traces, matched by exact name so PR 1 never reads PR 10's: `implement-pr-<n>.jsonl` (the implement step and every retry append to it), `^gate-pr-<n>-round-\d+-fix\.jsonl$` and `^review-pr-<n>-round-\d+\.jsonl$`. Each file is read once and split into lines, and a line is parsed only when it contains `"type":"result"` or `"tool_result"`.
+    - For each record, it reads that PR's Claude traces, matched by exact name so PR 1 never reads PR 10's: `implement-pr-<n>.jsonl` (the implement step and every retry append to it), `^gate-pr-<n>-round-\d+-fix\.jsonl$` and `^review-pr-<n>-round-\d+\.jsonl$`. Each file is read once and split into lines, and a line is parsed only when it contains `"type":"result"`, `"tool_use"` (the assistant lines that name each call) or `"tool_result"`.
     - It sums `duration_ms`, `num_turns` and `total_cost_usd` over every result line.
     - It counts `structured_output.dispositions[].action` from gate-fix result lines.
-    - It tests each signature's `pattern` against the text of each `tool_result` content block (a string, or the joined `text` of an array) and against nothing else.
+    - It tests each signature's `pattern` only against output the agent's own commands produced. It keeps each `tool_use` block's `id`, `name` and `input` as it reads.
+      - A `tool_result` block is tested only when the `tool_use` it answers (same `tool_use_id`) is named `Bash`, and that call's `input.command` names none of `factory/ready/`, `factory/done/`, `known-signatures.json` or `docs/run-scoring-roadmap.md`.
+      - Its text is the block's `content`: a string, or the joined `text` of an array.
+      - Everything else is skipped: results of `Read`, `Grep`, `Glob`, `Task` and other tools; Bash output of the design, the plan and the signature list (which hold every pattern by design); the agent's own text; and prompts.
+      - On today's history this rule finds the same designs for every seeded signature as matching all tool results did.
     - It skips a non-JSON outside-log line. It adds outside-voice rows whose `dir` equals `path.join(worktreesDir, repo.replaceAll('/', '__'), \`factory__${design}__pr-${n}\`)` to `outside`: `seconds * 1000`, one call, and a failure when `ok` is false.
   - **`summarize(records, designEvents, signatures, window)`:**
     - It keeps records whose `firstStartedAt` falls in the window, and design events whose `at` falls in it.
@@ -105,7 +109,9 @@ A push GitHub rejects during a build is now recorded as a `git push failed` even
 - `test/signatures.test.ts`: an entry with an extra key `severity` throws.
 - `test/signatures.test.ts`: an id `Bad_Id` throws, and a `fix` that holds a newline or is over 200 characters throws.
 - `test/metrics.test.ts`: a PR whose events hold 3 `pr started` and whose outside log holds 2 failed rows for its worktree counts once under "PR started more than once" and once under "outside-model call failed".
-- `test/metrics.test.ts`: a pattern present only in an assistant text block and in the step's `.prompt.md` does not count. The same pattern in a `tool_result` block (string form, and array-of-text form) counts once for that PR.
+- `test/metrics.test.ts`: a pattern present only in an assistant text block and in the step's `.prompt.md` does not count. The same pattern in the result of a `Bash` call (string form, and array-of-text form) counts once for that PR.
+- `test/metrics.test.ts`: the `Bash` fixture is real stream-json, with the `tool_use` on an assistant line and its result on a later user line, so the reader must join them across lines.
+- `test/metrics.test.ts`: a `Read` of `factory/ready/002-run-metrics/ImplementationPlan.md` whose result holds all eight seeded patterns counts none. So does a `Bash` call `cat known-signatures.json`, and a `tool_result` whose `tool_use_id` matches no `tool_use`.
 - `test/metrics.test.ts`: `--since 2026-12-02 --until 2026-12-03` keeps a PR first started at `2026-12-03T23:59:59.999Z` and drops one first started at `2026-12-01T23:59:59Z`, even if that one's later events fall inside the window.
 - `test/metrics.test.ts`: `traceFolderFor` with a watched `~/factory/repo` whose `repoIdOf` answers `Playola-Radio/Factory` gives `runs/repo-<design>-build/traces` for `playola-radio/factory`. A clone whose `repoIdOf` throws, an unwatched `owner/app`, and `watchText: null` each fall back to `runs/<name>-<design>-build/traces`.
 - `test/metrics.test.ts`: two merged PRs with result totals of 600,000 ms / $3 and 1,800,000 ms / $5 give 0.33 Claude agent-hours and $4.00 per merged PR, and 250 merged PRs per $1,000. A design-level `build refused for space` counts its design once under "disk refusal".
@@ -115,7 +121,7 @@ A push GitHub rejects during a build is now recorded as a `git push failed` even
 - `test/metrics.test.ts`: in a design with PRs 1 and 10, PR 1's figures come only from `implement-pr-1.jsonl`, not `implement-pr-10.jsonl`.
 - `test/metrics.test.ts`: gate-fix result lines with dispositions `fixed, fixed, declined` give 2 fixed and 1 declined. Values 1, 2, 3, 4, 10 give a median of 3 and a p90 of 10.
 - `test/metrics.test.ts`: a PR with no trace folder is left out of the Claude figures' `n`, and a PR whose gate declined nothing still counts as 0 declined.
-- `test/metrics.test.ts`: an empty window, and a window whose only PR has not merged, render `—` for every cost figure and median, with no `NaN` or `Infinity`. A missing outside log and a non-JSON outside-log line are skipped.
+- `test/metrics.test.ts`: an empty window, and a window whose only PR has not merged, render `—` for every cost-per-merged-PR figure, with no `NaN` or `Infinity`. In the empty window every median is `—` too. The unmerged PR's own Claude, outside and gate figures still appear in the medians with `n` 1, since unmerged work counts. A missing outside log and a non-JSON outside-log line are skipped.
 - `test/metrics.test.ts`: a `git push failed` event without a `pr` counts its design once under "push rejected".
 - `test/metrics.test.ts`: a window with a merged PR but no outside-voice rows renders `—` for outside agent-hours per merged PR. A window with a merged PR but no Claude traces renders `—` for Claude agent-hours, dollars per merged PR and merged PRs per $1,000.
 - `test/metrics.test.ts`: a trace line that is not JSON and a missing trace folder are skipped without error.
@@ -158,13 +164,14 @@ Every Monday morning the bot comments last week's report on the factory repo's "
   - Widen `record`'s `report` parameter to `PrReport | MetricsReport`, with `interface MetricsReport { since: string; until: string; text: string }`. `artifactBody` drops `worktree` only when the body has one.
 - `lib/sync.ts` `readArtifact`: the artifact's `kind` is `metrics_report` when its event's `type` is `metrics report`, otherwise `pr_report` as today.
 - New `lib/publish.ts`: `publishReport({ store, repo, window, text, headline, gh, now })`. `gh(args: string[], input?: string): string` runs `gh` and throws on failure.
-  - It returns `'already published'`, without calling `gh`, when the event log already has a `metrics report` event whose `runId` is `derivedUuid(\`metrics report\n${since}\n${until}\`)`.
+  - It returns `'already published'`, without calling `gh`, when the event log already has a `metrics report` event whose `runId` is `derivedUuid(\`metrics report\n${since}\n${until}\`)`. That check is also exported as `alreadyPublished(store, window)`.
   - Otherwise it makes the calls in ApiContract.md, in order. It looks for the open labelled issue, and creates the label (ignoring "already exists") and the issue when there is none. It then comments the headline and the folded full report on that issue.
   - Only then does it record `{ runId, repo, design: 'weekly-metrics', at: now, type: 'metrics report' }` with the `MetricsReport` as its report, and return `'published'`.
 - `bin/factory.ts` `metrics`:
   - Add a boolean `--publish`. With it and no dates, the window is `publishWindow(new Date())`.
   - `repo` is `repoIdOfClone(path.join(import.meta.dirname, '..'))`.
-  - `gh` runs `execFileSync('gh', args, { input, encoding: 'utf8', env: { ...process.env, GH_TOKEN } })`, with `GH_TOKEN` from `realGithubDeps(readSettings(HOME).githubActor.login).token()`.
+  - It checks `alreadyPublished` first: when the week is already recorded, it prints `already published` and exits 0 without asking `gh` for a token.
+  - Otherwise it awaits `GH_TOKEN` from `realGithubDeps(readSettings(HOME).githubActor.login).token()`, and `gh` runs `execFileSync('gh', args, { input, encoding: 'utf8', env: { ...process.env, GH_TOKEN } })`.
   - It prints the outcome. A thrown `gh` error exits 1 with its last line (`failureDetail`).
   - Add `--publish` to `USAGE`.
 - New `deploy/run-metrics.sh`: the same environment setup as `deploy/run-watch.sh` (`$FACTORY_HOME/env`, then `secrets.env`), then `exec node "$REPO_DIR/bin/factory.ts" metrics --publish`.
@@ -196,7 +203,7 @@ Every Monday morning the bot comments last week's report on the factory repo's "
   - Uninstall removes it.
 - A test that runs `bin/factory.ts metrics --publish` with a temp `FACTORY_HOME`, a fake `gh` first on `PATH`, and a stub token:
   - it posts once and records one event;
-  - a second run prints `already published`.
+  - a second run prints `already published` without running `gh` at all (the fake `gh` records every call, including `auth token`).
 
 **Screenshots it must match**
 
@@ -208,4 +215,4 @@ Every Monday morning the bot comments last week's report on the factory repo's "
 - 9. The same report reaches the report server as a `metrics report` event with a `metrics_report` artifact holding `since`, `until` and the report's text.
 - 10. Running `factory metrics --publish` twice for the same week posts one comment and records one event.
 
-<!-- factory: finished plan for design 6edde5c2bd6f49ac544988853e82f6b1be293e30292f2e1024e7dfc973d6152b, plan 4eb67c76ac9fbcdefc2d8a6e2880bfb9acd27366d383de67c8c8ea97d6b9e3bd. Any edit to this file or the design undoes it; run "factory finalize" again. -->
+<!-- factory: finished plan for design a81d1f0ba803ba211bd8436956ef49323a56fa6286dbdbbac7b854156a55406d, plan 84901e1f48d7db7af932b0836d5c4cb0aa5156b71a0e2fff4d7fefb710a350a5. Any edit to this file or the design undoes it; run "factory finalize" again. -->
