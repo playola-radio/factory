@@ -41,7 +41,7 @@ function fakeGh(answers: Record<string, string | Error> = {}) {
   return { gh, calls }
 }
 
-const publish = (store: Store, gh: ReturnType<typeof fakeGh>['gh']) => publishReport({ store, repo: REPO, window: WEEK, text: TEXT, headline: HEADLINE, gh, now: NOW })
+const publish = (store: Store, gh: ReturnType<typeof fakeGh>['gh'], text = TEXT) => publishReport({ store, repo: REPO, window: WEEK, text, headline: HEADLINE, gh, now: NOW })
 
 test('the first report creates the label and the issue, comments on it, then records the report', () => {
   const store = newStore()
@@ -86,11 +86,39 @@ test('a week already published is not published again, but the next one is', () 
 })
 
 test('a comment that fails records nothing, so the next run tries again', () => {
-  const store = newStore()
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-publish-'))
+  const store = diskStore(home)
   const refused = new Error('HTTP 502')
   assert.throws(() => publish(store, fakeGh({ 'issue comment': refused }).gh), refused)
   assert.deepEqual(events(store), [])
+  assert.deepEqual(fs.readdirSync(path.join(home, 'artifacts')), [])
   assert.equal(publish(store, fakeGh().gh), 'published')
+})
+
+test('a report that cannot be saved posts and records nothing, so the next run tries again', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-publish-'))
+  const store = diskStore(home)
+  fs.writeFileSync(path.join(home, 'artifacts'), 'not a directory')
+  const { gh, calls } = fakeGh()
+  assert.throws(() => publish(store, gh), /EEXIST|ENOTDIR/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(events(store), [])
+  fs.rmSync(path.join(home, 'artifacts'))
+  assert.equal(publish(store, gh), 'published')
+  assert.deepEqual(store.artifact(events(store)[0].artifactId), { ...WEEK, text: TEXT })
+})
+
+test('a report too long for a GitHub comment is cut there at a line end, and kept whole for the report server', () => {
+  const store = newStore()
+  const { gh, calls } = fakeGh()
+  const line = '  owner/app 001-first PR 1: gate stopped at round limit'
+  const text = Array(2_000).fill(line).join('\n')
+  assert.equal(publish(store, gh, text), 'published')
+  const body = calls.at(-1)!.input!
+  assert.ok(body.length <= 65_536, `${body.length} characters`)
+  assert.ok(body.startsWith(HEADLINE))
+  assert.ok(body.endsWith(`${line}\n\n…cut to fit GitHub. For the rest, run: factory metrics --since 2026-12-21 --until 2026-12-27\n\`\`\`\n\n</details>\n`))
+  assert.deepEqual(store.artifact(events(store)[0].artifactId), { ...WEEK, text })
 })
 
 // Runs the real command against a home of its own, with a fake `gh` that keeps every call and hands out a stub token.

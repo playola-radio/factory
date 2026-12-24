@@ -7,6 +7,8 @@ import type { Store } from './store.ts'
 // for the report server. The design is 002-run-metrics.
 
 const LABEL = 'factory-weekly-metrics'
+// GitHub refuses a comment longer than 65,536 characters; this leaves room for the headline and the fold.
+const MAX_TEXT = 60_000
 
 const runIdOf = ({ since, until }: Window) => derivedUuid(`metrics report\n${since}\n${until}`)
 
@@ -45,12 +47,26 @@ function createIssue(repo: string, gh: Publication['gh']): number {
   return Number(number)
 }
 
+// The report as the comment shows it: whole, or cut at the end of a line when it is too long for GitHub.
+function commentText(text: string, { since, until }: Window): string {
+  if (text.length <= MAX_TEXT) return text
+  const shown = text.slice(0, text.lastIndexOf('\n', MAX_TEXT))
+  return `${shown}\n\n…cut to fit GitHub. For the rest, run: factory metrics --since ${since} --until ${until}`
+}
+
 export function publishReport({ store, repo, window, text, headline, gh, now }: Publication): 'published' | 'already published' {
   if (alreadyPublished(store, window)) return 'already published'
-  const issue = openIssue(repo, gh) ?? createIssue(repo, gh)
-  const body = `${headline}\n\n<details><summary>Full report</summary>\n\n\`\`\`text\n${text}\n\`\`\`\n\n</details>\n`
-  gh(['issue', 'comment', String(issue), '-R', repo, '--body-file', '-'], body)
+  // Saved before anything is posted, so a report that cannot be kept for the report server is not marked as published.
+  const artifactId = store.saveReport({ since: window.since, until: window.until, text })
+  try {
+    const issue = openIssue(repo, gh) ?? createIssue(repo, gh)
+    const body = `${headline}\n\n<details><summary>Full report</summary>\n\n\`\`\`text\n${commentText(text, window)}\n\`\`\`\n\n</details>\n`
+    gh(['issue', 'comment', String(issue), '-R', repo, '--body-file', '-'], body)
+  } catch (error) {
+    store.forgetArtifact(artifactId)
+    throw error
+  }
   // Recorded only once the comment is up, so a failed one is tried again on the next run instead of being skipped.
-  store.record({ runId: runIdOf(window), repo, design: 'weekly-metrics', at: now, type: 'metrics report' }, { since: window.since, until: window.until, text })
+  store.record({ runId: runIdOf(window), repo, design: 'weekly-metrics', at: now, type: 'metrics report', artifactId })
   return 'published'
 }
