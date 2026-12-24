@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { gatherRecords, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
+import { gatherRecords, headline, publishWindow, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
 import type { Window } from '../lib/metrics.ts'
 import { readSignatures } from '../lib/signatures.ts'
 
@@ -348,6 +348,36 @@ test('a date that is malformed, not real, or out of order is refused', () => {
   assert.throws(() => reportWindow({ since: '12/01/2026' }, today), /--since 12\/01\/2026 is not a real date/)
   assert.throws(() => reportWindow({ since: '2026-12-03', until: '2026-12-02' }, today), /--since 2026-12-03 is after --until \(2026-12-02\)/)
   assert.deepEqual(reportWindow({}, today), { since: '2026-11-25', until: '2026-12-24' })
+})
+
+test('the published week is the 7 days ending yesterday', () => {
+  assert.deepEqual(publishWindow(new Date('2026-12-28T14:00:00.000Z')), { since: '2026-12-21', until: '2026-12-27' })
+  assert.deepEqual(publishWindow(new Date('2027-01-01T00:00:00.000Z')), { since: '2026-12-25', until: '2026-12-31' })
+})
+
+test('the headline names the three signatures that hit the most PRs, ties by id', () => {
+  const errors = { glob: GLOB_ERROR, playwright: 'playwright-cli not found', socket: 'Error: listen EINVAL', timeout: 'command not found: timeout' }
+  const f = factory()
+  for (const [index, found] of [[errors.glob, errors.timeout, errors.socket, errors.playwright], [errors.glob, errors.timeout], []].entries()) {
+    f.started(index + 1)
+    f.merged(index + 1)
+    f.trace(`implement-pr-${index + 1}.jsonl`, found.map((error) => bash('x', error)).join('') + result())
+  }
+  assert.equal(
+    headline(f.summary(), DECEMBER),
+    '**2026-12-01 to 2026-12-31:** clean runs 1 of 3 (33%) · 3 PRs merged · top friction: gnu-timeout-missing (2 PRs), zsh-unquoted-glob (2), long-tmpdir-socket (1)',
+  )
+})
+
+test('the headline leaves out signatures nobody hit', () => {
+  const f = factory()
+  f.started(1)
+  f.trace('implement-pr-1.jsonl', bash('grep', GLOB_ERROR) + result())
+  assert.match(headline(f.summary(), DECEMBER), / · top friction: zsh-unquoted-glob \(1 PR\)$/)
+})
+
+test('the headline of a week with no PRs says so', () => {
+  assert.equal(headline(factory().summary(), DECEMBER), '**2026-12-01 to 2026-12-31:** clean runs 0 of 0 (—) · 0 PRs merged · top friction: none')
 })
 
 // Runs the real command against a home of its own, never this machine's history.
