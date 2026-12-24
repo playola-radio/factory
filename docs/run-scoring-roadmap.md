@@ -131,15 +131,19 @@ Each phase is useful on its own, and we can stop after any of them.
 - **Goal:** one command shows what went wrong across every retained run, and how much each merged PR cost in agent time. It needs no model and no new stored fields, except the push event.
 - **Delivers:**
   - Operational incidents and known friction signatures, each counted by distinct PR and design, with where the fix belongs and what it is.
+  - A clean-run rate: each PR is clean or not clean (no incident and no known friction), computed when the command runs and never stored, with the reasons listed for each PR that is not clean.
   - Report-only efficiency: medians and p90s with `n`.
   - Cost per merged PR: Claude and outside-model agent-hours (compute), API-equivalent dollars (inference, a quota-burn proxy only), and merged PRs per $1K of it.
   - `--since` and `--until`, so before-and-after is just two runs of the command.
   - A `git push failed` event.
+  - A weekly report, so nobody has to remember to run it. Every Monday a launchd job comments the past week's report on the factory repo's "Weekly run metrics" issue, and GitHub emails the owner. It also syncs the report to Marge as a `metrics_report` artifact, so every week's report is kept in one place.
 - **Success:**
   - It reproduces today's numbers: 55 PRs, the marge-web 005 loop counted once, and the signature counts above.
   - The first fixes it points at (the zsh glob, `TMPDIR`, Playwright on the host) visibly drop to 0 on later runs.
-- **PRs:** 1 in `playola-radio/factory`, base `main`, medium (see its implementation plan).
-- **Depends on:** nothing.
+- **PRs:**
+  - `playola-radio/factory`, base `main`: the command and the push event (medium), then the weekly publish and its launchd job (small).
+  - `playola-radio/marge-web`, its own design: a page listing the weekly reports, which also keeps `metrics report` events out of the build history (small).
+- **Depends on:** nothing. Install the weekly job only after the marge-web page ships; otherwise each report would show in Marge as a finished run.
 - **Fix right after it ships (by hand, not part of the plan):** the seeded signatures. Most are a host install, one factory setting or one line in a repo's `CLAUDE.md`. Clearing them also makes Phase 2's findings easier to read.
 
 ### Phase 2: the `env_friction` discovery judge and a weekly digest
@@ -194,6 +198,7 @@ Each field below is tied to the requirement it serves. Anything that can be deri
 | Phase | Where | Field | Serves |
 |---|---|---|---|
 | 1 | `events.jsonl` | event type `git push failed` (no new fields) | Counting push rejections, which today exist only in `watch.log`. |
+| 1 | `metrics report` event and `metrics_report` artifact | `since`, `until`, `text` | Every weekly report kept in Marge, in one place (owner decision). |
 | 2 | `pr_score` artifact and `scores.jsonl` | `scorer`, `scorerVersion` | Which judge and rubric version gave the verdict, so a backfill under a new version does not mix with the old one. |
 | 2 | | `score`, `passed` | The coarse run-level trend. |
 | 2 | | `grader` | Which model graded, to catch drift. |
@@ -214,3 +219,6 @@ Made on 2026-12-24, when asked before anything stored or any Marge work was deci
 - **Push rejections:** a `git push failed` event, type only, with no `details`.
 - **Phase 2:** `pr_score` and a nightly launchd job are approved.
 - **Phase 3:** the Marge work is approved, after the CLI digest proves useful.
+- **Phase 1, later the same day:**
+  - Each PR gets a clean-or-not verdict, computed when the command runs and never stored.
+  - The report is published weekly to Marge, plus a GitHub issue comment as the reminder, since Marge cannot notify.

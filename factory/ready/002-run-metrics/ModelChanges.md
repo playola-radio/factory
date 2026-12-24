@@ -5,6 +5,8 @@
 | What | Change | Where its value comes from | Migration |
 |---|---|---|---|
 | `FactoryEvent.type` in `lib/store.ts` (one line of `$FACTORY_HOME/events.jsonl`) | New value `git push failed`. No new field. | Recorded when a `git push` to GitHub throws during a build. | None. Old lines are unchanged, and the report server already accepts unknown types. |
+| `FactoryEvent.type` (PR 2) | New value `metrics report`, one per published week. | Recorded by `factory metrics --publish`. | None. |
+| Artifact kind `metrics_report` (PR 2): body `since`, `until`, `text` | New. Its only use is the weekly report history in Marge (owner decision, 2026-12-24). The `text` is the report exactly as printed, so Marge keeps no copy of the numbers. | The report rendered for the window. | None. Locally it is deleted after sync, like `pr_report`. |
 
 `known-signatures.json` is configuration in the factory repo, changed by PR, not stored run data.
 
