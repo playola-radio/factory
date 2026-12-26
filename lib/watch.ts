@@ -75,7 +75,8 @@ export const COOLDOWN_MS = 30 * 60 * 1000
 // The thin scheduler: keep a `factory build` running for each repo. A build that exits 0 is a clean poll and may
 // start again; one that exits non-zero pauses its repo until this process restarts. Nothing else is read.
 // `paused` is passed in so the report server's sender can say which repos stopped; see the Paused type.
-export async function watch(config: WatchConfig, effects: WatchEffects, stop: Promise<void>, paused: Paused = new Map()): Promise<void> {
+// A 'wake' event on `wake` ends the current poll sleep early, so a repo un-paused by an owner's answer builds at once.
+export async function watch(config: WatchConfig, effects: WatchEffects, stop: Promise<void>, paused: Paused = new Map(), wake: EventTarget = new EventTarget()): Promise<void> {
   let stopping = false
   // Aborted on shutdown so the pending poll sleep clears its timer at once, rather than keeping the process
   // alive (and launchd waiting to restart it) for the rest of pollSeconds.
@@ -85,6 +86,9 @@ export async function watch(config: WatchConfig, effects: WatchEffects, stop: Pr
     waking.abort()
   })
   const running = new Map<string, BuildHandle>()
+  let nap = new AbortController()
+  const onWake = () => nap.abort()
+  wake.addEventListener('wake', onWake)
 
   while (!stopping) {
     for (const repo of config.repos) {
@@ -108,8 +112,10 @@ export async function watch(config: WatchConfig, effects: WatchEffects, stop: Pr
         }
       })
     }
-    await Promise.race([effects.sleep(config.pollSeconds * 1000, waking.signal), stop])
+    await Promise.race([effects.sleep(config.pollSeconds * 1000, AbortSignal.any([waking.signal, nap.signal])), stop])
+    nap = new AbortController()
   }
+  wake.removeEventListener('wake', onWake)
 
   const handles = [...running.values()]
   for (const handle of handles) handle.stop()

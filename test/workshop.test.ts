@@ -1,7 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isTransient, retryTransient } from '../lib/workshop.ts'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { REVIEW_BOTS } from '../lib/repoConfig.ts'
+import { DEFAULT_ACTOR } from '../lib/settings.ts'
+import { isTransient, realWorkshop, retryTransient } from '../lib/workshop.ts'
 
 const withStderr = (stderr: string) => Object.assign(new Error('Command failed'), { stderr })
 
@@ -38,4 +44,25 @@ test('retryTransient does not retry a non-transient error', () => {
   let calls = 0
   assert.throws(() => retryTransient(() => { calls++; throw withStderr('HTTP 404') }, { delayMs: () => 0 }))
   assert.equal(calls, 1)
+})
+
+test("owner answers are read from the PR's worktree (ready, then done), then the base view", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-answers-'))
+  const worktrees = path.join(tmp, 'worktrees')
+  const worktree = path.join(worktrees, 'factory__001-first__pr-1')
+  const config = { approver: 'owner', reviewBot: REVIEW_BOTS.greptile, skills: [], autoMerge: false, riskFactors: [] }
+  const workshop = realWorkshop(tmp, 'owner/app', worktrees, path.join(tmp, 'run'), 'model', config, DEFAULT_ACTOR)
+  const write = (root: string, folder: string, text: string) => {
+    fs.mkdirSync(path.join(root, 'factory', folder, '001-first'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'factory', folder, '001-first', 'Answers.md'), text)
+  }
+  assert.equal(workshop.ownerAnswers('001-first', worktree), null)
+  write(path.join(worktrees, 'base'), 'ready', 'base')
+  assert.equal(workshop.ownerAnswers('001-first', worktree), 'base')
+  assert.equal(workshop.ownerAnswers('001-first'), 'base')
+  write(worktree, 'done', 'done')
+  assert.equal(workshop.ownerAnswers('001-first', worktree), 'done')
+  write(worktree, 'ready', 'ready')
+  assert.equal(workshop.ownerAnswers('001-first', worktree), 'ready')
+  assert.equal(workshop.ownerAnswers('001-first'), 'base')
 })
