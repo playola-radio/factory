@@ -79,28 +79,30 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
         env: { ...env, GIT_AUTHOR_NAME: authorName(answer), GIT_AUTHOR_EMAIL: answer.author.email, GIT_COMMITTER_NAME: effects.committer.name, GIT_COMMITTER_EMAIL: effects.committer.email },
         timeout: GIT_TIMEOUT_MS,
       }).trim()
-    if (!existing.includes(marker(answer.id))) {
-      fs.mkdirSync(path.dirname(absolute), { recursive: true })
-      fs.appendFileSync(absolute, section(existing, answer))
-    }
-    // Only this one file goes into the commit; anything else changed or staged in the worktree is left as it was.
-    if (git('status', '--porcelain', '--', file) !== '') {
-      try {
+    try {
+      if (!existing.includes(marker(answer.id))) {
+        fs.mkdirSync(path.dirname(absolute), { recursive: true })
+        fs.appendFileSync(absolute, section(existing, answer))
+      }
+      // Only this one file goes into the commit; anything else changed or staged in the worktree is left as it was.
+      if (git('status', '--porcelain', '--', file) !== '') {
         git('add', '--', file)
         git('commit', '-q', '-m', `chore: record the owner's answer for ${answer.design} PR ${answer.pr}`, '--only', '--', file)
-      } catch (error) {
-        // An answer that is not committed must not be left for the next build to read.
-        if (existed) fs.writeFileSync(absolute, existing)
-        else fs.rmSync(absolute)
-        git('reset', '-q', '--', file)
-        throw error
       }
+      const found = git('log', '-1', '--format=%H%n%cI', `-S${marker(answer.id)}`, '--', file)
+      if (!found) throw new Error(`${file} was not committed; is it ignored by git?`)
+      const [sha, committedAt] = found.split('\n')
+      return { sha, committedAt }
+    } catch (error) {
+      // An answer that is not committed must not be left for the next build to read.
+      if (existed) fs.writeFileSync(absolute, existing)
+      else fs.rmSync(absolute, { force: true })
+      git('reset', '-q', '--', file)
+      throw error
     }
-    const [sha, committedAt] = (git('log', '-1', '--format=%H%n%cI', `-S${marker(answer.id)}`, '--', file) || git('log', '-1', '--format=%H%n%cI')).split('\n')
-    return { sha, committedAt }
   }
 
-  const handle = (answer: OwnerAnswer, unpause: Set<string>): AnswerResult | null => {
+  const handle = (answer: OwnerAnswer, unpause: Set<string>, failed: Set<string>): AnswerResult | null => {
     const waiting = waitingFor(answer)
     if (waiting === 'busy') {
       effects.log(`The owner's answer ${answer.id} waits: the watcher is retrying its build, so it is taken on a later send.`)
@@ -115,6 +117,9 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
       unpause.add(repo.path)
       effects.log(`Committed the owner's answer ${answer.id} on ${report.branch} and pushed it; ${repo.path} builds again on the next poll.`)
       return { id: answer.id, outcome: 'committed', branch: report.branch, commitSha: sha, committedAt: new Date(committedAt).toISOString() }
+    } catch (error) {
+      failed.add(repo.path)
+      throw error
     } finally {
       fs.rmSync(lock, { force: true })
     }
@@ -123,11 +128,12 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
   return {
     receive(answers) {
       const unpause = new Set<string>()
+      const failed = new Set<string>()
       try {
         for (const answer of answers) {
           if (pending.has(answer.id)) continue
           try {
-            const result = handle(answer, unpause)
+            const result = handle(answer, unpause, failed)
             if (result) pending.set(answer.id, result)
           } catch (error) {
             // Reported as nothing: the report server sends the answer again while it is new, so it is retried.
@@ -135,7 +141,7 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
           }
         }
       } finally {
-        for (const repoPath of unpause) effects.paused.delete(repoPath)
+        for (const repoPath of unpause) if (!failed.has(repoPath)) effects.paused.delete(repoPath)
       }
     },
     results: () => [...pending.values()],

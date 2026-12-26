@@ -206,12 +206,40 @@ test("the report server's token is kept from the watched repo's git hooks", () =
   const seen = path.join(worktree, '..', 'seen-token')
   fs.mkdirSync(path.dirname(path.resolve(worktree, hook)), { recursive: true })
   fs.writeFileSync(path.resolve(worktree, hook), `#!/bin/sh\necho "$FACTORY_REPORT_TOKEN" > '${seen}'\n`, { mode: 0o755 })
+  const previous = process.env.FACTORY_REPORT_TOKEN
   process.env.FACTORY_REPORT_TOKEN = 'secret-token'
   try {
     answerer.receive([ANSWER])
   } finally {
-    delete process.env.FACTORY_REPORT_TOKEN
+    if (previous === undefined) delete process.env.FACTORY_REPORT_TOKEN
+    else process.env.FACTORY_REPORT_TOKEN = previous
   }
   assert.equal(answerer.results()[0].outcome, 'committed')
   assert.equal(fs.readFileSync(seen, 'utf8'), '\n')
+})
+
+test('an ignored Answers.md fails instead of reporting HEAD, and removes the appended file', () => {
+  const { answerer, worktree, paused, clone, logs } = setup()
+  fs.writeFileSync(path.join(worktree, '.gitignore'), 'Answers.md\n')
+  answerer.receive([ANSWER])
+  assert.deepEqual(answerer.results(), [])
+  assert.equal(fs.existsSync(path.join(worktree, ANSWERS)), false)
+  assert.equal(paused.get(clone)?.code, 2)
+  assert.match(logs.join('\n'), /ignored by git/)
+})
+
+test('a failed push on a later answer in a batch keeps the repo paused', () => {
+  const { answerer, effects, paused, clone, logs } = setup()
+  const second: OwnerAnswer = { ...ANSWER, id: '7a2e3d9f-1c8b-4d66-8e2f-3b0c4a5d6e7f', text: 'Second answer', sentAt: '2026-12-03T16:42:00.000Z' }
+  let pushes = 0
+  effects.push = (cwd, _repoId, branch) => {
+    pushes += 1
+    if (pushes === 2) throw new Error('network down')
+    git(cwd, 'push', '-q', 'origin', branch)
+  }
+  answerer.receive([ANSWER, second])
+  assert.equal(answerer.results().length, 1)
+  assert.equal(answerer.results()[0].id, ID)
+  assert.equal(paused.get(clone)?.code, 2)
+  assert.match(logs.join('\n'), /network down/)
 })
