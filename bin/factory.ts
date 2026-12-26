@@ -248,6 +248,7 @@ async function main() {
     })
     const effects = realWatchEffects(import.meta.filename)
     const paused: Paused = new Map()
+    const wakeWatcher = new EventTarget()
     const reporting = typeof reportTarget(process.env) !== 'string'
     let source: OnboardingSource | undefined
     let checker: Promise<void> = Promise.resolve()
@@ -276,6 +277,7 @@ async function main() {
       source = { list: requirements(bot), results, onboarder }
       // Shares the watcher's pause map and repo list, so a committed answer un-pauses the repo it is for.
       answerer = createOwnerAnswerer({
+        wake: () => wakeWatcher.dispatchEvent(new Event('wake')),
         store,
         repos: config.repos,
         paused,
@@ -289,7 +291,7 @@ async function main() {
     }
     const sender = realSyncEffects(HOME, store, config.repos, paused, effects.sleep, effects.log, source, answerer)
     await Promise.all([
-      watch(config, effects, stop, paused),
+      watch(config, effects, stop, paused, wakeWatcher),
       syncLoop(process.env, sender, stop).catch((error) => effects.log(`Stopped reporting to the report server: ${error.message}`)),
       checker,
     ])

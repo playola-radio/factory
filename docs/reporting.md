@@ -300,7 +300,7 @@ It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (
 ```
 
 commits only that file (author: the person who answered; committer: the factory's GitHub account), pushes the branch
-(even before its pull request is open) and un-pauses the repo, so the watcher retries it on its next poll. An answer
+(even before its pull request is open) and un-pauses the repo, so the watcher retries it at once. An answer
 whose marker is already in the file is not appended again; the branch is still pushed. A failed commit or push is
 logged and reported as nothing (a failed commit also puts `Answers.md` back as it was), so the answer is retried when it
 is sent again.

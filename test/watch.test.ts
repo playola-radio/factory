@@ -149,6 +149,31 @@ test('rebuilds a repo once the cooldown has elapsed', async () => {
   assert.ok(starts.length >= 2, `expected a rebuild after cooldown, got ${starts.length} starts`)
 })
 
+test('a wake cuts the poll sleep short, so an un-paused repo builds at once', async () => {
+  let stopResolve!: () => void
+  const stop = new Promise<void>((r) => { stopResolve = r })
+  const paused = new Map() as Paused
+  const wake = new EventTarget()
+  const starts: string[] = []
+  const effects: WatchEffects = {
+    startBuild: (repo) => {
+      starts.push(repo.path)
+      if (starts.length === 2) stopResolve()
+      return exits(2)
+    },
+    log: () => {},
+    now: () => 0,
+    sleep: (_ms, signal) =>
+      new Promise<void>((resolve) => {
+        if (signal.aborted) return resolve()
+        signal.addEventListener('abort', () => resolve(), { once: true })
+        if (starts.length === 1) setTimeout(() => { paused.clear(); wake.dispatchEvent(new Event('wake')) }, 5)
+      }),
+  }
+  await watch({ pollSeconds: 3600, repos: [{ path: '/a', base: 'main' }] }, effects, stop, paused, wake)
+  assert.equal(starts.length, 2)
+})
+
 test('leaves a running build alone across passes', async () => {
   const starts: string[] = []
   await drive({

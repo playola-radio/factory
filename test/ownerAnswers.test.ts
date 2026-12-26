@@ -52,6 +52,7 @@ function setup(options: { answers?: string } = {}) {
 
   const paused: Paused = new Map([[clone, { code: 2, at: 0 }]])
   const logs: string[] = []
+  let wakes = 0
   const effects: AnswerEffects = {
     store,
     repos: [{ path: clone, base: 'main' }],
@@ -61,12 +62,26 @@ function setup(options: { answers?: string } = {}) {
     committer: COMMITTER,
     push: (cwd, _repoId, branch) => void git(cwd, 'push', '-q', 'origin', branch),
     log: (message) => logs.push(message),
+    wake: () => void (wakes += 1),
   }
   const answerer = createOwnerAnswerer(effects)
-  return { tmp, remote, clone, worktree, worktreesDir, store, paused, logs, effects, answerer, blocked }
+  return { tmp, remote, clone, worktree, worktreesDir, store, paused, logs, effects, answerer, blocked, wakes: () => wakes }
 }
 
 const remoteLog = (remote: string, format: string) => git(remote, 'log', '-1', `--format=${format}`, BRANCH)
+
+test('a committed answer wakes the watcher so the build restarts at once', () => {
+  const { answerer, wakes } = setup()
+  answerer.receive([ANSWER])
+  assert.equal(wakes(), 1)
+})
+
+test('an answer that un-pauses nothing does not wake the watcher', () => {
+  const { answerer, paused, wakes } = setup()
+  paused.clear()
+  answerer.receive([ANSWER])
+  assert.equal(wakes(), 0)
+})
 
 test('an answer for a parked build is committed alone on its PR branch, pushed, and the repo un-paused', () => {
   const { answerer, worktree, worktreesDir, remote, clone, paused } = setup()

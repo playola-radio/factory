@@ -21,6 +21,8 @@ export interface AnswerEffects {
   committer: { name: string; email: string }
   push(worktree: string, repoId: string, branch: string): void
   log(message: string): void
+  // Ends the watcher's poll sleep, so an un-paused repo builds at once.
+  wake(): void
 }
 
 export interface OwnerAnswerer {
@@ -115,7 +117,7 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
       const { sha, committedAt } = commit(report.worktree, answer)
       effects.push(report.worktree, repoId, report.branch)
       unpause.add(repo.path)
-      effects.log(`Committed the owner's answer ${answer.id} on ${report.branch} and pushed it; ${repo.path} builds again on the next poll.`)
+      effects.log(`Committed the owner's answer ${answer.id} on ${report.branch} and pushed it; ${repo.path} builds again now.`)
       return { id: answer.id, outcome: 'committed', branch: report.branch, commitSha: sha, committedAt: new Date(committedAt).toISOString() }
     } catch (error) {
       failed.add(repo.path)
@@ -141,7 +143,9 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
           }
         }
       } finally {
-        for (const repoPath of unpause) if (!failed.has(repoPath)) effects.paused.delete(repoPath)
+        const cleared = [...unpause].filter((repoPath) => !failed.has(repoPath))
+        for (const repoPath of cleared) effects.paused.delete(repoPath)
+        if (cleared.length > 0) effects.wake()
       }
     },
     results: () => [...pending.values()],
