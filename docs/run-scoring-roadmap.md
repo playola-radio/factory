@@ -146,7 +146,7 @@ Each phase is useful on its own, and we can stop after any of them.
 - **Depends on:** nothing. Install the weekly job only after the marge-web page ships; otherwise each report would show in Marge as a finished run.
 - **Fix right after it ships (by hand, not part of the plan):** the seeded signatures. Most are a host install, one factory setting or one line in a repo's `CLAUDE.md`. Clearing them also makes Phase 2's findings easier to read.
 
-### Phase 2: the `env_friction` discovery judge and a weekly digest
+### Phase 2: the `env_friction` discovery judge and a weekly digest. Design: `factory/ready/003-friction-judge-and-digest`
 
 - **Goal:** find friction no regex knows yet. Each instance gets verbatim evidence, the tool calls it cost and where the fix belongs, and the weekly digest ranks them.
 - **Delivers:**
@@ -203,6 +203,7 @@ Each field below is tied to the requirement it serves. Anything that can be deri
 | 2 | | `score`, `passed` | The coarse run-level trend. |
 | 2 | | `grader` | Which model graded, to catch drift. |
 | 2 | | `instances[]`: `signature`, `evidence`, `toolCallsLost`, `fixLocation`, `fixHint` | The friction instance, ranked by what it cost and sent to the right place to fix it. |
+| 2 | `scores.jsonl` only | `repo`, `design`, `pr` | Which PR a line scores: the ledger's key and the digest's join (owner decision, 2026-12-29). The artifact gets them from its event. |
 | 3 | `pr_usage` artifact | `claudeDurationMs`, `claudeTurns`, `claudeApiEquivUsd`, `outsideDurationMs`, `outsideCalls`, `outsideErrors` | The Marge health view. Only these six live on the Mac alone; everything else Marge derives from events and `pr_report`s it already has. |
 
 Left out on purpose:
