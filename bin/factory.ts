@@ -146,7 +146,7 @@ function traceFolder(configPath: string) {
 
 function score(configPath: string, options: ScoreOptions): Promise<number> {
   const store = diskStore(HOME)
-  const building = () => buildRunning(HOME)
+  const building = () => buildRunning(HOME, store)
   return scoreRun(options, {
     events: resolvedEvents(store.eventLog()),
     traceFolder: traceFolder(configPath),

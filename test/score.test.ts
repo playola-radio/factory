@@ -12,7 +12,7 @@ import { buildRunning, checkAnswer, checkOptions, eligiblePrs, outsideJudge, rea
 import type { Judge, ScoreDeps } from '../lib/score.ts'
 import type { Signature } from '../lib/signatures.ts'
 import { diskStore } from '../lib/store.ts'
-import type { FactoryEvent, FrictionInstance } from '../lib/store.ts'
+import type { FactoryEvent, FrictionInstance, Store } from '../lib/store.ts'
 import { resolvedEvents, runTracesDir, syncLoop } from '../lib/sync.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -138,6 +138,16 @@ test('the PR that finished last comes first', () => {
   assert.deepEqual(f.eligible().map(({ pr }) => pr), [2, 3, 1])
 })
 
+test('no PR of a design that was ever abandoned is graded, even once it is claimed again', () => {
+  const f = factory()
+  f.merged(1, 10)
+  f.merged(1, 10, 'owner/web')
+  f.store.record({ at: '2026-12-11T10:00:00.000Z', repo: 'owner/app', design: DESIGN, runId: RUN, type: 'design abandoned' })
+  assert.deepEqual(f.eligible().map(({ repo }) => repo), ['owner/web'])
+  f.merged(1, 12)
+  assert.deepEqual(f.eligible().map(({ repo }) => repo), ['owner/web'])
+})
+
 test("a PR's steps are read in the order they ran: implement, gate fixes, then reviews, each by round", () => {
   const f = factory()
   f.merged(1, 10)
@@ -242,17 +252,38 @@ test('bad options are refused by name', () => {
   assert.deepEqual(checkOptions({ replay: true, version: '2-rc1', limit: '3', tier: 'mid' }), { limit: 3, tier: 'mid', replayVersion: '2-rc1' })
 })
 
-test("a build is running when a live process holds any repo's lock", () => {
-  const home = temp('locks')
-  assert.equal(buildRunning(home), false)
+test("a build is running when a live process holds a claimed repo's lock", () => {
+  const { home, store } = factory()
+  claim(store)
+  assert.equal(buildRunning(home, store), false)
   const lock = path.join(home, 'worktrees', 'owner__app', 'build.pid')
   fs.mkdirSync(path.dirname(lock), { recursive: true })
   fs.writeFileSync(path.join(home, 'worktrees', '.DS_Store'), '')
-  assert.equal(buildRunning(home), false)
+  assert.equal(buildRunning(home, store), false)
   fs.writeFileSync(lock, String(spawnSync('true').pid))
-  assert.equal(buildRunning(home), false)
+  assert.equal(buildRunning(home, store), false)
   fs.writeFileSync(lock, String(process.pid))
-  assert.equal(buildRunning(home), true)
+  assert.equal(buildRunning(home, store), true)
+})
+
+test("the watcher's check of a repo with nothing to build is not a running build", () => {
+  const f = factory()
+  lock(f.home)
+  assert.equal(buildRunning(f.home, f.store), false)
+  claim(f.store)
+  assert.equal(buildRunning(f.home, f.store), true)
+})
+
+test('a PR waiting on the owner is not a running build until its review starts again', () => {
+  const f = factory()
+  claim(f.store)
+  lock(f.home)
+  f.event('pr waiting on owner', '2026-12-10T10:00:00.000Z', 2)
+  assert.equal(buildRunning(f.home, f.store), false)
+  f.event('pr scored', '2026-12-10T11:00:00.000Z', 1)
+  assert.equal(buildRunning(f.home, f.store), false)
+  f.event('review started', '2026-12-10T12:00:00.000Z', 2)
+  assert.equal(buildRunning(f.home, f.store), true)
 })
 
 test('each graded PR is kept in scores.jsonl and sent as a pr_score, and is not graded again', async () => {
@@ -464,6 +495,8 @@ function cli(f: { home: string }, script: string, ...args: string[]) {
   return { ...run, ran: given.ran() }
 }
 
+const claim = (store: Store) => store.claim({ repo: 'owner/app', design: DESIGN, base: 'main', startedAt: NOW, prs: [], runId: RUN })
+
 function lock(home: string) {
   const file = path.join(home, 'worktrees', 'owner__app', 'build.pid')
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -480,6 +513,7 @@ test('factory score refuses a replay under a whole number or with no version', (
 test('factory score gives way to a running build without calling the model', () => {
   const f = factory()
   f.merged(1, 10)
+  claim(f.store)
   lock(f.home)
   const run = cli(f, 'exit 1')
   assert.deepEqual([run.status, run.ran], [0, false], run.stderr)

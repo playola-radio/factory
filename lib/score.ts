@@ -11,7 +11,7 @@ import { FIX_LOCATIONS, ID } from './signatures.ts'
 import type { Signature } from './signatures.ts'
 import type { LoggedEvent } from './snapshot.ts'
 import type { FrictionInstance, PrScore, Store } from './store.ts'
-import { sharedTraceDirs } from './sync.ts'
+import { resolvedEvents, sharedTraceDirs } from './sync.ts'
 
 // `factory score`: the outside model reads each finished PR's run and lists the friction its environment caused. The
 // design is 003-friction-judge-and-digest.
@@ -93,13 +93,16 @@ function stepTraces(folder: string, pr: number): string[] {
 }
 
 // The PRs that can be graded, newest finished first: merged or closed since they last started, with traces of their own.
+// None of a design that was ever abandoned: its traces mix with those of the attempt that claimed it again.
 export function eligiblePrs(events: LoggedEvent[], traceFolder: (repo: string, design: string) => string): EligiblePr[] {
   const folders = new Map<string, string>()
   const ended = new Map<string, LoggedEvent & { pr: number }>()
+  const abandoned = new Set<string>()
   for (const event of events) {
     const { repo, design, pr, type } = event
     const designKey = `${repo.toLowerCase()}\n${design}`
     if (!folders.has(designKey)) folders.set(designKey, traceFolder(repo, design))
+    if (type === 'design abandoned') abandoned.add(designKey)
     if (pr === undefined) continue
     if (type === 'pr started') ended.delete(keyOf(event))
     if (type === 'pr merged' || type === 'pr closed') ended.set(keyOf(event), { ...event, pr })
@@ -108,8 +111,9 @@ export function eligiblePrs(events: LoggedEvent[], traceFolder: (repo: string, d
   const shared = sharedTraceDirs([...folders.values()])
   return [...ended.values()]
     .flatMap(({ repo, design, pr, runId, at }) => {
-      const folder = folders.get(`${repo.toLowerCase()}\n${design}`)!
-      const files = shared.has(folder) ? [] : stepTraces(folder, pr)
+      const designKey = `${repo.toLowerCase()}\n${design}`
+      const folder = folders.get(designKey)!
+      const files = abandoned.has(designKey) || shared.has(folder) ? [] : stepTraces(folder, pr)
       return files.length === 0 ? [] : [{ repo, design, pr, runId, terminalAt: at, files }]
     })
     .sort((a, b) => Date.parse(b.terminalAt) - Date.parse(a.terminalAt))
@@ -187,11 +191,20 @@ export async function gradePr({ files }: Pick<EligiblePr, 'files'>, { judge, sig
   return { score: { scorer: SCORER, scorerVersion: version, ...scoreOf(instances), grader, instances }, dropped, compacted }
 }
 
-// Whether a live process holds any repo's build lock.
-export function buildRunning(home: string): boolean {
+// Whether any repo has a build at work. A live process holding its lock is not enough: the watcher's regular check of an
+// idle repo holds it with no design claimed, and a PR waiting for the owner to merge it holds it for days.
+export function buildRunning(home: string, store: Pick<Store, 'claimFor' | 'eventLog'>): boolean {
   const worktrees = path.join(home, 'worktrees')
   if (!fs.existsSync(worktrees)) return false
-  return fs.readdirSync(worktrees, { withFileTypes: true }).some((entry) => entry.isDirectory() && lockHeld(path.join(worktrees, entry.name, 'build.pid')))
+  return fs.readdirSync(worktrees, { withFileTypes: true }).some((entry) => {
+    if (!entry.isDirectory() || !lockHeld(path.join(worktrees, entry.name, 'build.pid'))) return false
+    // The store names a repo's folder the way worktrees/ does, so the folder's name finds its claim.
+    const claim = store.claimFor(entry.name)
+    if (!claim) return false
+    // Scoring an earlier PR of the design does not end the wait.
+    const latest = resolvedEvents(store.eventLog()).findLast((event) => event.runId === claim.runId && event.type !== 'pr scored')
+    return latest?.type !== 'pr waiting on owner'
+  })
 }
 
 function graderFrom(outsideLog: string, dir: string): string | null {
