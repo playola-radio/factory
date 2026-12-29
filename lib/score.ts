@@ -22,11 +22,11 @@ export const SCORER = 'env_friction'
 export const SCORER_VERSION = '1'
 // Set on every call, so outside-voice's own config cannot move grading to another provider. Never Claude: it would be
 // grading its own runs.
-export const SCORE_PROVIDER: string = 'antigravity'
-export const DEFAULT_TIER = 'heavy'
-export const DEFAULT_LIMIT = 10
-export const POLL_MS = 5_000
-export const CALL_TIMEOUT_MS = 10 * 60_000
+const SCORE_PROVIDER = 'antigravity'
+const DEFAULT_TIER = 'heavy'
+const DEFAULT_LIMIT = 10
+const POLL_MS = 5_000
+const CALL_TIMEOUT_MS = 10 * 60_000
 
 const SCHEMA_FILE = path.join(import.meta.dirname, '..', 'schemas', 'score-env-friction.json')
 const TIERS = ['heavy', 'mid', 'light']
@@ -126,11 +126,6 @@ export function readScores(file: string, log: (message: string) => void = consol
   })
 }
 
-// The PRs already graded at a version, by key.
-export function scored(lines: ScoreLine[], version: string): Set<string> {
-  return new Set(lines.filter((line) => line.scorer === SCORER && line.scorerVersion === version).map(keyOf))
-}
-
 // The NULs and half characters some databases refuse. A cut can make a half character.
 const clean = (text: string) => text.replace(/[\0\p{Surrogate}]/gu, '')
 const oneLine = (value: unknown) => (typeof value === 'string' ? clean(value).replace(/\s+/g, ' ').trim() : '')
@@ -172,13 +167,6 @@ export function scoreOf(instances: FrictionInstance[]): Pick<PrScore, 'score' | 
   return { score, passed: score >= PASS_MARK }
 }
 
-export function judgePrompt(compacted: string, signatures: Signature[]): string {
-  return renderPrompt('score-env-friction', {
-    signatures: signatures.map(({ id, pattern, fixLocation, fix }) => `| ${id} | \`${pattern.source}\` | ${fixLocation} | ${fix} |`).join('\n'),
-    transcript: compacted,
-  })
-}
-
 interface GradeDeps {
   judge: Judge
   signatures: Signature[]
@@ -190,7 +178,11 @@ interface GradeDeps {
 
 export async function gradePr({ files }: Pick<EligiblePr, 'files'>, { judge, signatures, homeDir, tier, version }: GradeDeps): Promise<{ score: PrScore; dropped: string[]; compacted: string }> {
   const compacted = await compactPr(files, homeDir)
-  const { answer, grader } = await judge(judgePrompt(compacted, signatures), tier)
+  const prompt = renderPrompt('score-env-friction', {
+    signatures: signatures.map(({ id, pattern, fixLocation, fix }) => `| ${id} | \`${pattern.source}\` | ${fixLocation} | ${fix} |`).join('\n'),
+    transcript: compacted,
+  })
+  const { answer, grader } = await judge(prompt, tier)
   const { instances, dropped } = checkAnswer(answer, compacted)
   return { score: { scorer: SCORER, scorerVersion: version, ...scoreOf(instances), grader, instances }, dropped, compacted }
 }
@@ -226,72 +218,62 @@ export function outsideJudge({ buildRunning, outsideLog, provider = SCORE_PROVID
     const removeScratch = () => fs.rmSync(scratch, { recursive: true, force: true })
     try {
       const answerFile = path.join(scratch, 'answer.json')
-      await callOutside(['--tier', tier, '--schema', SCHEMA_FILE, '-o', answerFile, '-'], { prompt, scratch, provider, buildRunning, pollMs, timeoutMs, removeScratch })
+      // To a file, so the call is over when outside-voice exits, whatever it left holding a pipe.
+      const errorFile = path.join(scratch, 'stderr.txt')
+      const errors = fs.openSync(errorFile, 'w')
+      // A process group of its own, so the model's own command dies with it.
+      const child = spawn('outside-voice', ['--tier', tier, '--schema', SCHEMA_FILE, '-o', answerFile, '-'], { cwd: scratch, env: { ...process.env, OUTSIDE_VOICE_PROVIDER: provider }, stdio: ['pipe', 'ignore', errors], detached: true })
+      fs.closeSync(errors)
+      const kill = () => {
+        if (child.pid === undefined) return
+        try {
+          process.kill(-child.pid, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }
+      let stopped: Error | undefined
+      const stop = (why: Error) => {
+        stopped ??= why
+        kill()
+      }
+      const poll = setInterval(() => {
+        try {
+          if (buildRunning()) stop(new Yielded('a build started'))
+        } catch (error) {
+          stop(error as Error)
+        }
+      }, pollMs)
+      const timer = setTimeout(() => stop(new Error(`no answer after ${timeoutMs / 60_000} minutes`)), timeoutMs)
+      const onSignal = Object.entries(SIGNAL_EXITS).map(([signal, code]) => {
+        const handler = () => {
+          kill()
+          removeScratch()
+          process.exit(code)
+        }
+        process.on(signal, handler)
+        return () => process.off(signal, handler)
+      })
+      await new Promise<void>((resolve, reject) => {
+        child.on('error', reject)
+        child.on('exit', (code, signal) => {
+          if (stopped) reject(stopped)
+          else if (code === 0) resolve()
+          else reject(new Error(`outside-voice ended with ${code ?? signal}: ${fs.readFileSync(errorFile, 'utf8').slice(-2000).trim()}`))
+        })
+        // A child that exits before reading the prompt breaks the pipe; its exit already says why.
+        child.stdin!.on('error', () => {})
+        child.stdin!.end(prompt)
+      }).finally(() => {
+        clearInterval(poll)
+        clearTimeout(timer)
+        for (const remove of onSignal) remove()
+      })
       return { answer: JSON.parse(fs.readFileSync(answerFile, 'utf8')), grader: graderFrom(outsideLog, scratch) ?? `${provider}/${tier}` }
     } finally {
       removeScratch()
     }
   }
-}
-
-interface OutsideCall extends Required<Omit<JudgeDeps, 'outsideLog'>> {
-  prompt: string
-  scratch: string
-  removeScratch: () => void
-}
-
-function callOutside(args: string[], { prompt, scratch, provider, buildRunning, pollMs, timeoutMs, removeScratch }: OutsideCall): Promise<void> {
-  // To a file, so the call is over when outside-voice exits, whatever it left holding a pipe.
-  const errorFile = path.join(scratch, 'stderr.txt')
-  const errors = fs.openSync(errorFile, 'w')
-  // A process group of its own, so the model's own command dies with it.
-  const child = spawn('outside-voice', args, { cwd: scratch, env: { ...process.env, OUTSIDE_VOICE_PROVIDER: provider }, stdio: ['pipe', 'ignore', errors], detached: true })
-  fs.closeSync(errors)
-  const kill = () => {
-    if (child.pid === undefined) return
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
-  }
-  let stopped: Error | undefined
-  const stop = (why: Error) => {
-    stopped ??= why
-    kill()
-  }
-  const poll = setInterval(() => {
-    try {
-      if (buildRunning()) stop(new Yielded('a build started'))
-    } catch (error) {
-      stop(error as Error)
-    }
-  }, pollMs)
-  const timer = setTimeout(() => stop(new Error(`no answer after ${timeoutMs / 60_000} minutes`)), timeoutMs)
-  const onSignal = Object.entries(SIGNAL_EXITS).map(([signal, code]) => {
-    const handler = () => {
-      kill()
-      removeScratch()
-      process.exit(code)
-    }
-    process.on(signal, handler)
-    return () => process.off(signal, handler)
-  })
-  return new Promise<void>((resolve, reject) => {
-    child.on('error', reject)
-    child.on('exit', (code, signal) => {
-      if (stopped) reject(stopped)
-      else if (code === 0) resolve()
-      else reject(new Error(`outside-voice ended with ${code ?? signal}: ${fs.readFileSync(errorFile, 'utf8').slice(-2000).trim()}`))
-    })
-    // A child that exits before reading the prompt breaks the pipe; its exit already says why.
-    child.stdin!.on('error', () => {})
-    child.stdin!.end(prompt)
-  }).finally(() => {
-    clearInterval(poll)
-    clearTimeout(timer)
-    for (const remove of onSignal) remove()
-  })
 }
 
 export interface ScoreDeps {
@@ -313,7 +295,7 @@ export interface ScoreDeps {
 export async function scoreRun({ limit, tier, replayVersion }: ScoreOptions, deps: ScoreDeps): Promise<number> {
   const { scoresFile, store, print = console.log, log = console.error } = deps
   const version = replayVersion ?? SCORER_VERSION
-  const done = scored(readScores(scoresFile, log), version)
+  const done = new Set(readScores(scoresFile, log).filter((line) => line.scorer === SCORER && line.scorerVersion === version).map(keyOf))
   const waiting = eligiblePrs(deps.events, deps.traceFolder).filter((pr) => !done.has(keyOf(pr))).slice(0, limit)
   let graded = 0
   let failed = 0

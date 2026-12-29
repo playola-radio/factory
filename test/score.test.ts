@@ -371,7 +371,13 @@ function fakeOutsideVoice(t: TestContext, script: string): string {
   return dir
 }
 
-const alive = (pid: number) => spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().replace(/^Z.*/, '') !== ''
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
 
 async function until(met: () => boolean, what: string) {
   const deadline = Date.now() + 10_000
