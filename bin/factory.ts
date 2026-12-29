@@ -12,9 +12,11 @@ import { abandon, acquireLock, finish, isAlive, realWorld, startOrResume } from 
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
 import { buildDesign, recordingPushFailures, waitsOnOwner } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
-import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
+import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, resolvedEvents, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
 import { failureDetail, realGithubDeps } from '../lib/github.ts'
+import { buildRunning, checkOptions, outsideJudge, scoreRun } from '../lib/score.ts'
+import type { ScoreOptions } from '../lib/score.ts'
 import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
 import { createOnboarder, pendingAnswers, realClone } from '../lib/onboard.ts'
@@ -66,11 +68,18 @@ const USAGE = `Usage:
                                   writes nothing, so it can run while builds do; --publish (default the 7 days ending yesterday)
                                   instead posts the report to the factory repo's "Weekly run metrics" issue as the bot account
                                   and records it for the report server, once per window
+  factory score [--limit <n>] [--tier heavy|mid|light] [--replay --version <v>] [--config <path>]
+                                  have the outside model grade finished PRs not graded yet for the friction their environment
+                                  caused, newest first (--limit default 10, --tier default heavy), and send each score to the
+                                  report server; stops when a build starts; --replay grades under a draft rubric named by
+                                  --version (such as 2-rc1), kept in $FACTORY_HOME/scores.jsonl and not sent
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
 const HOME = process.env.FACTORY_HOME || path.join(os.homedir(), '.factory')
 const SCHEMAS_DIR = path.join(import.meta.dirname, '..', 'schemas')
+const SIGNATURES_FILE = path.join(import.meta.dirname, '..', 'known-signatures.json')
+const OUTSIDE_LOG = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'outside-voice', 'runs.jsonl')
 
 async function finalize(repoArg: string, numberArg: string | undefined, options: Record<string, string | undefined>) {
   const repo = path.resolve(repoArg)
@@ -126,21 +135,41 @@ async function syncPreview(configPath: string): Promise<string> {
   return previewBody(effects)
 }
 
+function traceFolder(configPath: string) {
+  return traceFolderFor({
+    home: HOME,
+    watchText: fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null,
+    homeDir: os.homedir(),
+    repoIdOf: repoIdOfClone,
+  })
+}
+
+function score(configPath: string, options: ScoreOptions): Promise<number> {
+  const store = diskStore(HOME)
+  const building = () => buildRunning(HOME)
+  return scoreRun(options, {
+    events: resolvedEvents(store.eventLog()),
+    traceFolder: traceFolder(configPath),
+    scoresFile: path.join(HOME, 'scores.jsonl'),
+    store,
+    judge: outsideJudge({ buildRunning: building, outsideLog: OUTSIDE_LOG }),
+    buildRunning: building,
+    signatures: readSignatures(SIGNATURES_FILE),
+    homeDir: os.homedir(),
+    now: () => new Date(),
+  })
+}
+
 async function metrics(configPath: string, given: { since?: string; until?: string }, publish: boolean): Promise<string> {
   const lastWeek = publish && given.since === undefined && given.until === undefined
   const window = lastWeek ? publishWindow(new Date()) : reportWindow(given, new Date())
   const store = diskStore(HOME)
   if (publish && alreadyPublished(store, window)) return 'already published'
-  const signatures = readSignatures(path.join(import.meta.dirname, '..', 'known-signatures.json'))
+  const signatures = readSignatures(SIGNATURES_FILE)
   const { records, designEvents } = gatherRecords({
     eventLog: path.join(HOME, 'events.jsonl'),
-    traceFolder: traceFolderFor({
-      home: HOME,
-      watchText: fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null,
-      homeDir: os.homedir(),
-      repoIdOf: repoIdOfClone,
-    }),
-    outsideLog: path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'outside-voice', 'runs.jsonl'),
+    traceFolder: traceFolder(configPath),
+    outsideLog: OUTSIDE_LOG,
     worktreesDir: path.join(HOME, 'worktrees'),
     signatures,
   })
@@ -165,12 +194,16 @@ async function main() {
       author: { type: 'string' },
       base: { type: 'string' },
       config: { type: 'string' },
+      limit: { type: 'string' },
       model: { type: 'string' },
       'one-design': { type: 'boolean' },
       publish: { type: 'boolean' },
+      replay: { type: 'boolean' },
       'reviewer-model': { type: 'string' },
       since: { type: 'string' },
+      tier: { type: 'string' },
       until: { type: 'string' },
+      version: { type: 'string' },
     },
   })
   const [command, ...rest] = positionals
@@ -305,6 +338,11 @@ async function main() {
   }
   if (command === 'metrics' && rest.length === 0) {
     console.log(await metrics(values.config || path.join(HOME, 'watch.json'), { since: values.since, until: values.until }, values.publish ?? false))
+    return
+  }
+  if (command === 'score' && rest.length === 0) {
+    const options = checkOptions(values)
+    process.exitCode = await score(values.config || path.join(HOME, 'watch.json'), options)
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)

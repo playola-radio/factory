@@ -36,6 +36,7 @@ factory finalize <repo-path>                   # check and finish a design's imp
 factory build <repo-path> --base <branch>      # build the next design into PRs
 factory abandon <repo-path>                    # give up the design in progress
 factory metrics [--since <date>] [--until <date>]  # what went wrong across past runs, and what each merged PR cost
+factory score [--limit <n>]                    # grade finished PRs for the friction their environment caused
 ```
 
 `factory build` needs `--base` unless a build is already in progress, which carries on with its own base. Run

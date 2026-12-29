@@ -10,8 +10,8 @@ export interface Signature {
 }
 
 const KEYS = ['id', 'pattern', 'fixLocation', 'fix']
-const FIX_LOCATIONS = ['host', 'repo', 'factory']
-const ID = /^[a-z][a-z0-9-]{1,59}$/
+export const FIX_LOCATIONS = ['host', 'repo', 'factory']
+export const ID = /^[a-z][a-z0-9-]{1,59}$/
 const MAX_FIX = 200
 
 export function readSignatures(file: string): Signature[] {

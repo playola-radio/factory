@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "instances"
+  ],
+  "properties": {
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "signature",
+          "evidence",
+          "toolCallsLost",
+          "fixLocation",
+          "fixHint"
+        ],
+        "properties": {
+          "signature": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "toolCallsLost": {
+            "type": "integer"
+          },
+          "fixLocation": {
+            "type": "string",
+            "enum": [
+              "host",
+              "repo",
+              "factory"
+            ]
+          },
+          "fixHint": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
