@@ -24,7 +24,7 @@ Every stored field below maps to a row of the roadmap's "New stored fields" tabl
 Example line:
 
 ```json
-{"repo":"playola-radio/playola","design":"012-show-transitions","pr":1,"scorer":"env_friction","scorerVersion":"1","score":0.2,"passed":false,"grader":"antigravity/gemini-4-neon-high","instances":[{"signature":"playwright-cli-missing","evidence":"playwright-cli not found","toolCallsLost":3,"fixLocation":"host","fixHint":"Install playwright-cli on the factory Mac where the watcher's PATH can find it."}]}
+{"repo":"playola-radio/playola","design":"012-show-transitions","pr":1,"scorer":"env_friction","scorerVersion":"1","score":0.6,"passed":false,"grader":"antigravity/gemini-4-neon-high","instances":[{"signature":"playwright-cli-missing","evidence":"playwright-cli not found","toolCallsLost":3,"fixLocation":"host","fixHint":"Install playwright-cli on the factory Mac where the watcher's PATH can find it."}]}
 ```
 
 `prompts/score-env-friction.md`, `schemas/score-env-friction.json` and `known-signatures.json` are configuration in the factory repo, changed by PR, not stored run data.

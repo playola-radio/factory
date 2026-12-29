@@ -28,7 +28,7 @@ The contract already allows them: a `type` is any text up to 60 characters and a
   "body": {
     "scorer": "env_friction",
     "scorerVersion": "1",
-    "score": 0.2,
+    "score": 0.6,
     "passed": false,
     "grader": "antigravity/gemini-4-neon-high",
     "instances": [

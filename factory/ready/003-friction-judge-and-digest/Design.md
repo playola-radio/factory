@@ -107,11 +107,14 @@ None: `factory score` and `factory digest` are command-line tools and a launchd 
 | v2 | heavy, no signature list | 37 (88.1%) | 62 | 18 | 0 | 8.1% |
 | final: the shipped prompt (`calibration/score-env-friction.md`) | heavy | 36 (85.7%) | 59 | 18 | 0 | 5.1% |
 
+The false-positive column counts every "not friction" instance, including one that every set produced for the same thing: the pre-existing flaky test in C4 that the key lists as not counted (`C4.n1`).
+The prompt counts a test that was already flaky or hung before the agent's change as repo friction, as the key itself does for A2's hung test (`A2.5`). Read under the prompt's own rule, that instance is real friction, and every rate above drops by one instance; the shipped prompt's becomes 2 of 59 (3.4%). Recall does not change. `answer-key.json` is left as the scorers wrote it.
+
 ### What the numbers show
 
 - **Agent-caused false positives:**
   - In v1, every set's only agent-caused instance was a pre-existing flaky test that the key lists as not counted.
-  - It is not the agent's code, so the v2 matching classed it as not friction.
+  - It is not the agent's code, so the v2 matching classed it as not friction. Under the prompt's own rule it is repo friction (see the note under the table).
   - No tier ever flagged a failure the agent's own code caused.
 - **Heavy is the only tier that passes:** at least 85% recall, under 10% false positives. Across its four v2-or-later runs it recalled 36–37 of 42, so the shipped prompt meets the bar with no room to spare: a later rubric change must be calibrated again (decision 8).
   - Light and mid stay 9 or more points short, even with the v2 prompt.
