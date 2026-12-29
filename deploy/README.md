@@ -1,6 +1,7 @@
 # Running `factory watch` on a Mac
 
-Three launchd agents keep the watcher up, keep it on the latest factory code, and post a weekly report:
+Four launchd agents keep the watcher up, keep it on the latest factory code, post a weekly report, and grade finished
+PRs every night:
 
 - **`com.playola.factory-watch`** runs `factory watch` (via `run-watch.sh`), `RunAtLoad` + `KeepAlive`,
   logging to `~/.factory/watch.log`.
@@ -11,16 +12,30 @@ Three launchd agents keep the watcher up, keep it on the latest factory code, an
   time: it comments last week's run report on the factory repo's "Weekly run metrics" issue as the bot account, and
   records it for the watcher to send to the report server. If the Mac was asleep, launchd runs it when it wakes. A week
   already posted is not posted again. Logs to `~/.factory/metrics.log`.
+- **`com.playola.factory-score`** runs `factory score` (via `run-score.sh`) every night at 02:00 local time: the outside
+  model grades up to 10 finished PRs not graded yet, newest first, and stops when a build starts. If the Mac was asleep,
+  launchd runs it when it wakes. Logs to `~/.factory/score.log`: a line for each PR, saying it was graded, skipped or
+  failed and why, then a last line with the totals and why it stopped. `factory digest` ranks what it found.
 
 ## Install
 
 ```bash
-./deploy/install-launchd.sh      # renders the three plists into ~/Library/LaunchAgents and loads them
+./deploy/install-launchd.sh      # renders every plist into ~/Library/LaunchAgents and loads them
 ```
 
-The script installs every job, and an updated checkout does not install a new one by itself. On a Mac already running the
-watcher, run it again to add the metrics job only once marge-web shows `metrics report` events on their own page and
-keeps them out of its build history; before that, each weekly report would show there as a finished run.
+With no arguments the script installs every job. Name jobs to install only those and leave the others running; an updated
+checkout does not install a new one by itself. To add the nightly grading to a Mac already running the watcher:
+
+```bash
+FACTORY_HOME="$HOME/factory" ~/factory/repo/deploy/install-launchd.sh com.playola.factory-score
+```
+
+`FACTORY_HOME` must be set like this on the factory Mac, for every install, because the scripts default to `~/.factory`
+and the factory's home there is `~/factory`.
+
+Leave the metrics job (`com.playola.factory-metrics`) uninstalled until marge-web ships its weekly-reports page, which
+shows `metrics report` events on their own and keeps them out of the build history; before that, each weekly report would
+show there as a finished run. So on that Mac, do not run the script with no arguments yet.
 
 Then, on this machine (none of these files is in the repo):
 
@@ -29,7 +44,8 @@ Then, on this machine (none of these files is in the repo):
    { "pollSeconds": 300, "repos": [ { "path": "~/code/my-app", "base": "main" } ] }
    ```
 2. `~/.factory/env` (optional) — extra environment for the watcher and its builds; `run-watch.sh` sources it before
-   starting the watcher, and `run-metrics.sh` before posting the weekly report. launchd starts with a bare
+   starting the watcher, `run-metrics.sh` before posting the weekly report, and `run-score.sh` before grading (it needs
+   `node` and `outside-voice` on `PATH`, and never reads `secrets.env`). launchd starts with a bare
    environment, so the watcher's `PATH` must hold the factory's own tools (see the main README) and whatever each
    watched repo's builds need. Playola's, for example, sets nvm Node, Homebrew Ruby, Java, `ANDROID_HOME` and Maestro.
    To report somewhere other than `https://api.marge.playola.fm`, set `FACTORY_REPORT_URL` here to your report
@@ -52,5 +68,6 @@ Then, on this machine (none of these files is in the repo):
 ## Uninstall
 
 ```bash
-./deploy/uninstall-launchd.sh
+./deploy/uninstall-launchd.sh                              # every job
+./deploy/uninstall-launchd.sh com.playola.factory-score    # only the ones named
 ```

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
 const DEPLOY = path.resolve(import.meta.dirname, '..', 'deploy')
-const LABELS = ['com.playola.factory-watch', 'com.playola.factory-updater', 'com.playola.factory-metrics']
+const LABELS = ['com.playola.factory-watch', 'com.playola.factory-updater', 'com.playola.factory-metrics', 'com.playola.factory-score']
 
 // A fake HOME with a recording `launchctl` on PATH that also tracks which jobs are "loaded": bootout of a job
 // that is not loaded fails (as the real one does), so the install's `|| true` is actually exercised.
@@ -31,7 +31,7 @@ function sandbox(options: { factoryHome?: string; deployDir?: string } = {}) {
   const factoryHome = options.factoryHome ?? path.join(home, '.factory')
   const env = { ...process.env, HOME: home, FACTORY_HOME: factoryHome, PATH: `${bin}:${process.env.PATH}`, LAUNCHCTL_LOG: log, LAUNCHCTL_STATE: state }
   const deployDir = options.deployDir ?? DEPLOY
-  const run = (script: string) => execFileSync('bash', [path.join(deployDir, script)], { env })
+  const run = (script: string, ...args: string[]) => execFileSync('bash', [path.join(deployDir, script), ...args], { env })
   const plist = (label: string) => path.join(home, 'Library', 'LaunchAgents', `${label}.plist`)
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [])
   return { home, factoryHome, env, run, plist, calls }
@@ -93,6 +93,47 @@ test('the metrics job runs on Mondays at 08:00 and not when it is loaded', () =>
   assert.ok(contents.includes(`<string>${path.join(box.factoryHome, 'metrics.log')}</string>`))
 })
 
+test('the score job runs every night at 02:00 and not when it is loaded', () => {
+  const box = sandbox()
+  box.run('install-launchd.sh')
+  const contents = fs.readFileSync(box.plist('com.playola.factory-score'), 'utf8')
+  assert.match(contents, /<key>StartCalendarInterval<\/key>\s*<dict>\s*<key>Hour<\/key>\s*<integer>2<\/integer>\s*<key>Minute<\/key>\s*<integer>0<\/integer>\s*<\/dict>/)
+  assert.doesNotMatch(contents, /Weekday|RunAtLoad|KeepAlive|StartInterval/)
+  assert.ok(contents.includes(`<string>${path.join(DEPLOY, 'run-score.sh')}</string>`))
+  assert.equal(contents.split(`<string>${path.join(box.factoryHome, 'score.log')}</string>`).length, 3, 'stdout and stderr both go to score.log')
+})
+
+test('installing one job loads it and leaves the others alone', () => {
+  const box = sandbox()
+  box.run('install-launchd.sh', 'com.playola.factory-score')
+  assert.deepEqual(box.calls().map((line) => [line.split(' ')[0], line.match(/com\.playola\.[a-z-]+/)?.[0]]), [
+    ['bootout', 'com.playola.factory-score'],
+    ['bootstrap', 'com.playola.factory-score'],
+  ])
+  assert.deepEqual(LABELS.filter((label) => fs.existsSync(box.plist(label))), ['com.playola.factory-score'])
+})
+
+test('uninstalling one job removes it and leaves the others alone', () => {
+  const box = sandbox()
+  box.run('install-launchd.sh')
+  const before = box.calls().length
+  box.run('uninstall-launchd.sh', 'com.playola.factory-score')
+  assert.deepEqual(LABELS.filter((label) => !fs.existsSync(box.plist(label))), ['com.playola.factory-score'])
+  assert.deepEqual(box.calls().slice(before).map((line) => line.match(/com\.playola\.[a-z-]+/)?.[0]), ['com.playola.factory-score'])
+})
+
+test('an unknown job is refused before any other one is touched', () => {
+  const twoInOne = 'com.playola.factory-watch com.playola.factory-updater'
+  for (const [script, job] of [['install-launchd.sh', 'nope'], ['uninstall-launchd.sh', 'nope'], ['install-launchd.sh', twoInOne]]) {
+    const box = sandbox()
+    const run = spawnSync('bash', [path.join(DEPLOY, script), 'com.playola.factory-score', job], { env: box.env, encoding: 'utf8' })
+    assert.equal(run.status, 1)
+    assert.equal(run.stderr, `unknown job: ${job}\n`)
+    assert.deepEqual(box.calls(), [])
+    assert.equal(fs.existsSync(path.join(box.home, 'Library')), false)
+  }
+})
+
 test('install is safe to run twice', () => {
   const box = sandbox()
   box.run('install-launchd.sh')
@@ -144,4 +185,17 @@ test('the metrics job publishes with the machine env, then the secrets', () => {
   fs.writeFileSync(path.join(factoryHome, 'secrets.env'), 'FROM_BOTH=secret\n')
   const output = execFileSync('bash', [path.join(repoDir, 'deploy', 'run-metrics.sh')], { env: { ...process.env, FACTORY_HOME: factoryHome }, encoding: 'utf8' })
   assert.equal(output.trim(), 'metrics --publish machine secret')
+})
+
+test('the score job reads the machine env and never the secrets', () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-run-'))
+  fs.mkdirSync(path.join(repoDir, 'deploy'))
+  fs.mkdirSync(path.join(repoDir, 'bin'))
+  fs.copyFileSync(path.join(DEPLOY, 'run-score.sh'), path.join(repoDir, 'deploy', 'run-score.sh'))
+  fs.writeFileSync(path.join(repoDir, 'bin', 'factory.ts'), 'console.log(...process.argv.slice(2), process.env.FROM_ENV)\n')
+  const factoryHome = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-home-'))
+  fs.writeFileSync(path.join(factoryHome, 'env'), 'FROM_ENV=machine\n')
+  fs.writeFileSync(path.join(factoryHome, 'secrets.env'), 'exit 9\n')
+  const output = execFileSync('bash', [path.join(repoDir, 'deploy', 'run-score.sh')], { env: { ...process.env, FACTORY_HOME: factoryHome }, encoding: 'utf8' })
+  assert.equal(output.trim(), 'score machine')
 })

@@ -34,6 +34,8 @@ const PASS_MARK = 0.8
 const MAJOR_CALLS = 10
 const MAX_TEXT = 200
 const MAX_FAILURES_IN_A_ROW = 2
+// What a rubric version may be called; a draft's is not a whole number.
+export const VERSION = /^[a-z0-9][a-z0-9._-]{0,31}$/
 const SIGNAL_EXITS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }
 
 // One line of scores.jsonl, which is also the record of what has been graded.
@@ -65,13 +67,13 @@ export function checkOptions({ replay, version, limit, tier }: { replay?: boolea
   if (replay && version === undefined) throw new Error('--replay needs --version')
   if (!replay && version !== undefined) throw new Error('--version needs --replay')
   if (version !== undefined && /^\d+$/.test(version)) throw new Error(`a replay version must not be a whole number: ${version}`)
-  if (version !== undefined && !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(version)) throw new Error(`a replay version is 1 to 32 lower-case letters, digits, dots, underscores or hyphens: ${version}`)
+  if (version !== undefined && !VERSION.test(version)) throw new Error(`a replay version is 1 to 32 lower-case letters, digits, dots, underscores or hyphens: ${version}`)
   if (limit !== undefined && !(/^\d+$/.test(limit) && Number(limit) >= 1)) throw new Error('--limit must be a whole number of at least 1')
   if (tier !== undefined && !TIERS.includes(tier)) throw new Error('--tier must be heavy, mid or light')
   return { limit: limit === undefined ? DEFAULT_LIMIT : Number(limit), tier: tier ?? DEFAULT_TIER, replayVersion: version }
 }
 
-const keyOf = ({ repo, design, pr }: { repo: string; design: string; pr?: number }) => `${repo.toLowerCase()}\n${design}\n${pr}`
+export const keyOf = ({ repo, design, pr }: { repo: string; design: string; pr?: number }) => `${repo.toLowerCase()}\n${design}\n${pr}`
 
 function stepTraces(folder: string, pr: number): string[] {
   const names = fs.existsSync(folder) ? fs.readdirSync(folder) : []
