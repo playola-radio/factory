@@ -296,4 +296,4 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
 - 8. `factory digest --days 30` prints the scored coverage, the judge's pass counts, phase 1's incidents, the known-friction ranking and the candidate signatures, each candidate with verbatim evidence and its PR. `--version 1-rc1` reads only that version's lines.
 - 10. `FACTORY_HOME="$HOME/factory" deploy/install-launchd.sh com.playola.factory-score` loads only that job: `launchctl list` shows `com.playola.factory-watch` with its pid unchanged and no `com.playola.factory-metrics`, and after its first night `score.log` lists at most 10 PRs.
 
-<!-- factory: finished plan for design 02a564f1fd75b3a7ad234a274bff7f12b2972c4a41b35bc02e17904bc6cc772a, plan a0e3f25e679cb113497c11a7811f8d613f1407b095a22d1e47dbf672615782cf. Any edit to this file or the design undoes it; run "factory finalize" again. -->
+<!-- factory: finished plan for design 1096af465bd556c4c96e211b14a4d9dfb9562f727c84fb9a71361b1a8e7f2937, plan a0e3f25e679cb113497c11a7811f8d613f1407b095a22d1e47dbf672615782cf. Any edit to this file or the design undoes it; run "factory finalize" again. -->
