@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { diskStore, legacyRunId } from '../lib/store.ts'
-import type { PrReport } from '../lib/store.ts'
+import type { PrReport, PrScore } from '../lib/store.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const RUN = '11111111-2222-4333-8444-555555555555'
@@ -112,4 +112,14 @@ test('a kept review pass reads back by its key until the design is given up', ()
   assert.equal(store.gatePass('owner/app', 'k2'), null)
   store.release('owner/app')
   assert.equal(store.gatePass('owner/app', 'k1'), null)
+})
+
+test("a PR's score is kept as its event's artifact", () => {
+  const dir = home()
+  const store = diskStore(dir)
+  const score: PrScore = { scorer: 'env_friction', scorerVersion: '1', score: 1, passed: true, grader: 'antigravity/heavy', instances: [] }
+  store.record({ at: '2026-12-30T08:14:07.512Z', repo: 'owner/app', design: '001-first', runId: RUN, pr: 1, type: 'pr scored' }, score)
+  const [event] = lines(dir)
+  assert.equal(event.artifactId, event.id)
+  assert.deepEqual(store.artifact(event.id), score)
 })

@@ -249,3 +249,22 @@ test("a repo's designs are counted from its base view, leaving out the one being
 test('a repo with no base view yet counts nothing', () => {
   assert.deepEqual(countDesigns(path.join(os.tmpdir(), 'factory-no-such-view'), undefined), NO_COUNTS)
 })
+
+test("scoring an earlier PR neither moves the build nor hides that it is stalled", () => {
+  const events = [event('pr merged', '2026-11-21T17:00:00.000Z', 1), event('gate started', '2026-11-21T17:30:00.000Z', 2)]
+  const build = (log: LoggedEvent[]) => snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], log, NOW).builds[0]
+  const scored = build([...events, event('pr scored', '2026-11-21T18:35:00.000Z', 1)])
+  assert.deepEqual([scored.status, scored.currentStage, scored.lastEventAt], ['no_progress', 1, '2026-11-21T17:30:00.000Z'])
+  assert.deepEqual(scored, build(events))
+})
+
+test('scoring the PR a build is on leaves it at its stage', () => {
+  const events = [event('pr merged', '2026-11-21T18:30:00.000Z', 2), event('pr scored', '2026-11-21T18:35:00.000Z', 2)]
+  assert.equal(snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds[0].currentStage, 4)
+})
+
+test('a finished design scored later is still done, as of when it finished', () => {
+  const events = [event('pr merged', '2026-11-21T18:10:00.000Z', 1), event('design finished', '2026-11-21T18:11:00.000Z'), event('pr scored', '2026-11-21T18:35:00.000Z', 1)]
+  const { builds } = snapshot([watched({ claim: null })], events, NOW)
+  assert.deepEqual(builds.map(({ status, lastEventAt }) => [status, lastEventAt]), [['done', '2026-11-21T18:11:00.000Z']])
+})

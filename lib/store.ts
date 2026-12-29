@@ -40,6 +40,7 @@ export interface FactoryEvent {
     | 'pr waiting on owner'
     | 'git push failed'
     | 'metrics report'
+    | 'pr scored'
     | `pr ${NonNullable<ReviewReport['state']>}`
 }
 
@@ -147,6 +148,28 @@ export interface MetricsReport {
   text: string
 }
 
+// One cause outside the PR's own code that cost its run effort, and where the fix belongs.
+export interface FrictionInstance {
+  // An id from known-signatures.json, or a new one.
+  signature: string
+  // Copied from the run, one line.
+  evidence: string
+  toolCallsLost: number
+  fixLocation: 'host' | 'repo' | 'factory'
+  fixHint: string
+}
+
+// How `factory score` graded one PR's run.
+export interface PrScore {
+  scorer: string
+  scorerVersion: string
+  score: 1 | 0.6 | 0.2
+  passed: boolean
+  // The provider and model that graded it.
+  grader: string
+  instances: FrictionInstance[]
+}
+
 // The only place that knows where factory state lives, so it can move off this disk later.
 export interface Store {
   claimFor(repo: string): Claim | null
@@ -158,9 +181,9 @@ export interface Store {
   gatePass<T>(repo: string, key: string): { findings: T[] } | null
   saveGatePass<T>(repo: string, key: string, pass: { findings: T[] }): void
   // Keeps a copy of a report until the report server has accepted it, and returns the artifact id to record an event with.
-  saveReport(report: PrReport | MetricsReport): string
+  saveReport(report: PrReport | MetricsReport | PrScore): string
   // With a report, also saves it as this event's artifact; when that fails, the event is still recorded, without one.
-  record(event: FactoryEvent, report?: PrReport | MetricsReport): void
+  record(event: FactoryEvent, report?: PrReport | MetricsReport | PrScore): void
   eventLog(): string
   artifact(id: string): object | null
   forgetArtifact(id: string): void
@@ -179,7 +202,7 @@ export function derivedUuid(text: string): string {
 
 export const legacyRunId = (repo: string, design: string, claimedAt: string) => derivedUuid(`run\n${repo}\n${design}\n${claimedAt}`)
 
-function artifactBody(report: (PrReport | MetricsReport) & { worktree?: string }): object {
+function artifactBody(report: (PrReport | MetricsReport | PrScore) & { worktree?: string }): object {
   const { worktree: _, ...body } = report
   if (Buffer.byteLength(JSON.stringify(body)) <= MAX_ARTIFACT_BYTES) return body
   return { omitted: 'The full report was over 256 KiB, the most the report server keeps.' }

@@ -94,7 +94,9 @@ function named(design: string) {
 }
 
 function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: Date): Build {
-  const run = events.filter((event) => event.runId === claim.runId)
+  // A score is not a build step and can come while a later PR is building, so it must not move the stage or restart the
+  // quiet timer that shows a stalled build.
+  const run = events.filter((event) => event.runId === claim.runId && event.type !== 'pr scored')
   const reports = claim.prs.map((pr) => repo.report(pr.number))
   const unmerged = reports.findIndex((report) => report?.review?.state !== 'merged')
   const index = unmerged === -1 ? claim.prs.length - 1 : unmerged
