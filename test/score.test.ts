@@ -447,6 +447,12 @@ test('a build that starts during a call kills the call and its children', async 
   assert.equal(fs.existsSync(scratch), false)
 })
 
+test('a build that started before the call means the model is never called', async (t) => {
+  const dir = fakeOutsideVoice(t, SLOW)
+  await assert.rejects(outsideJudge({ buildRunning: () => true, outsideLog: '/none', pollMs: 1_500 })('prompt', 'heavy'), Yielded)
+  assert.equal(fs.existsSync(path.join(dir, 'argv')), false)
+})
+
 test('a call that takes too long is killed and fails', async (t) => {
   const dir = fakeOutsideVoice(t, SLOW)
   const judge = outsideJudge({ buildRunning: () => false, outsideLog: '/none', timeoutMs: 1_500 })
@@ -519,6 +525,16 @@ test('factory score gives way to a running build without calling the model', () 
   assert.match(run.stdout, /^a build is running; stopping\n/)
 })
 
+test('factory score refuses to run beside another one', () => {
+  const f = factory()
+  f.merged(1, 10)
+  fs.writeFileSync(path.join(f.home, 'score.pid'), String(process.pid))
+  const run = cli(f, 'exit 1')
+  assert.deepEqual([run.status, run.ran], [1, false])
+  assert.match(run.stderr, /^A factory score is already running on /)
+  assert.equal(fs.readFileSync(path.join(f.home, 'score.pid'), 'utf8'), String(process.pid))
+})
+
 test('factory score grades a PR in the factory home it is given', () => {
   const f = factory()
   f.merged(1, 10)
@@ -527,6 +543,7 @@ test('factory score grades a PR in the factory home it is given', () => {
   assert.equal(run.stdout, `graded owner/app ${DESIGN} PR 1: score 0.6, 1 instances\ngraded 1, failed 0, done\n`)
   assert.deepEqual(f.scores()[0].instances, [instance()])
   assert.equal(f.events().length, 1)
+  assert.equal(fs.existsSync(path.join(f.home, 'score.pid')), false)
 })
 
 test('stopping factory score takes the model call down with it', async () => {

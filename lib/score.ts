@@ -226,6 +226,8 @@ interface JudgeDeps {
 export function outsideJudge({ buildRunning, outsideLog, provider = SCORE_PROVIDER, pollMs = POLL_MS, timeoutMs = CALL_TIMEOUT_MS }: JudgeDeps): Judge {
   return async (prompt, tier) => {
     if (provider === 'claude') throw new Error('grading must never run on Claude')
+    // Reading a long run takes a while, and a build may have started meanwhile.
+    if (buildRunning()) throw new Yielded('a build started')
     // The real path, since macOS's temp folder is behind a link and outside-voice logs where it really ran.
     const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-score-')))
     const removeScratch = () => fs.rmSync(scratch, { recursive: true, force: true })

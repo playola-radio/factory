@@ -145,6 +145,11 @@ function traceFolder(configPath: string) {
 }
 
 function score(configPath: string, options: ScoreOptions): Promise<number> {
+  // One at a time: two would both find the same PR not graded yet, and grade and send it twice.
+  const lock = path.join(HOME, 'score.pid')
+  fs.mkdirSync(HOME, { recursive: true })
+  acquireLock(lock, HOME, isAlive, 'factory score')
+  process.on('exit', () => fs.rmSync(lock, { force: true }))
   const store = diskStore(HOME)
   const building = () => buildRunning(HOME, store)
   return scoreRun(options, {

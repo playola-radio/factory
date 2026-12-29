@@ -1290,6 +1290,11 @@ test("a merged PR's worktree is discarded only after the owner's open question i
   assert.notEqual(steps.indexOf('discarded'), -1)
 })
 
+test("answering the owner's question after a merge is marked as work, so the PR no longer reads as waiting on the owner", async () => {
+  const { events } = await buildPr({ github: [{}, { approved: true, items: [OWNER_THREAD] }], answerAction: 'answered' })
+  assert.deepEqual(events().slice(-3), ['pr waiting on owner', 'review started', 'pr merged'])
+})
+
 test('an approved PR is merged only at the head that was observed', async () => {
   const { did } = await buildPr({ github: [{ approved: true }] })
   assert.deepEqual(did.mergedHeads, ['abc'])
