@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { ownerBlocker } from './implement.ts'
+import { ownerQuestion } from './implement.ts'
 import { designStatuses } from './readiness.ts'
 import type { Claim, FactoryEvent, PrReport } from './store.ts'
 import { DESIGN } from './syncRules.ts'
+import { COOLDOWN_MS, WAITING_ON_OWNER_EXIT } from './watch.ts'
 
 // What the report server shows, built from the factory's own state. The contract is docs/reporting.md.
 
@@ -39,7 +40,7 @@ export interface Build {
   reason: string
   pr: { position: number; total: number; number: number | null; url: string | null }
   lastEventAt: string
-  // Set only while the build is parked on a blocker the owner can answer from the report server.
+  // Set only while the build is parked on a question the owner can answer from the report server.
   ownerBlocker?: { design: string; pr: number }
 }
 
@@ -97,12 +98,12 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
   const working = repo.lastProgressAt !== null && now.getTime() - Date.parse(repo.lastProgressAt) < PROGRESS_FRESH_MS
   // A build started while the watcher waits out its cooldown has moved past the exit that paused the repo.
   const exitCode = repo.building ? null : repo.exitCode
-  const blocker = exitCode === 2 && report?.state === 'needs attention' ? ownerBlocker(report) : null
+  const question = exitCode === WAITING_ON_OWNER_EXIT && report ? ownerQuestion(report) : null
   const [status, reason]: [Build['status'], string] =
-    blocker
-      ? ['needs_you', `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for ${report?.branch}): ${blocker}`]
+    question
+      ? ['needs_you', `Needs you — ${question.charAt(0).toLowerCase()}${question.slice(1)}`]
       : exitCode !== null
-      ? ['stopped', `factory build exited ${exitCode}; paused, will retry automatically. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
+      ? ['stopped', `factory build exited ${exitCode}; it tries again in ${COOLDOWN_MS / 60_000} min. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
         : quietFor >= QUIET_MS && !working
@@ -118,7 +119,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
     reason: oneLine(reason),
     pr: { position: index + 1, total: claim.prs.length, number: report?.pullRequest?.number ?? null, url: report?.pullRequest?.url ?? null },
     lastEventAt,
-    ...(blocker && DESIGN.test(claim.design) && { ownerBlocker: { design: claim.design, pr: claim.prs[index].number } }),
+    ...(question && DESIGN.test(claim.design) && { ownerBlocker: { design: claim.design, pr: claim.prs[index].number } }),
   }
 }
 

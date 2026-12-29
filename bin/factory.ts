@@ -10,7 +10,7 @@ import { readDesign } from '../lib/design.ts'
 import { describeEarlierReviews, earlierReviews, finalizePlan, saveReviewFindings } from '../lib/finalize.ts'
 import { abandon, acquireLock, finish, isAlive, realWorld, startOrResume } from '../lib/build.ts'
 import { removeDesignWorktrees } from '../lib/cleanup.ts'
-import { buildDesign, recordingPushFailures } from '../lib/implement.ts'
+import { buildDesign, recordingPushFailures, waitsOnOwner } from '../lib/implement.ts'
 import { diskStore } from '../lib/store.ts'
 import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
@@ -24,7 +24,7 @@ import type { Onboarder } from '../lib/onboard.ts'
 import { gatherRecords, headline, publishWindow, renderReport, reportWindow, summarize, traceFolderFor } from '../lib/metrics.ts'
 import { alreadyPublished, publishReport } from '../lib/publish.ts'
 import { requirements } from '../lib/requirements.ts'
-import { loadWatchConfig, realIsGitClone, realWatchEffects, watch } from '../lib/watch.ts'
+import { loadWatchConfig, realIsGitClone, realWatchEffects, WAITING_ON_OWNER_EXIT, watch } from '../lib/watch.ts'
 import type { Paused } from '../lib/watch.ts'
 import { baseView, pushBranch, realWorkshop } from '../lib/workshop.ts'
 import { designValues, renderPrompt } from '../lib/prompts.ts'
@@ -230,7 +230,8 @@ async function main() {
       const pr = await buildDesign(report.claim.prs, report.claim, world, recordingPushFailures(workshop, world, report.claim))
       console.log(JSON.stringify({ design: report.design, base, ...pr }, null, 2))
       if (pr.state !== 'all PRs merged') {
-        process.exitCode = 2
+        // 3: it waits on the owner's answer, so the watcher holds it for one; 2: another run may get it further.
+        process.exitCode = waitsOnOwner(pr) ? WAITING_ON_OWNER_EXIT : 2
         return
       }
       finish(world)

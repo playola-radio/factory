@@ -68,9 +68,15 @@ export interface WatchEffects {
 
 // repo path → why and when it was parked. A non-zero build exit pauses its repo; after COOLDOWN_MS the watcher
 // lets it build again on its own, so a transient failure no longer needs a human or a deploy to clear.
+// A build waiting on the owner (exit WAITING_ON_OWNER_EXIT) is held instead: another run would only ask again, so
+// the owner's answer on marge un-pauses it. OWNER_RECHECK_MS is the fallback for an answer committed by hand.
 export type Paused = Map<string, { code: number; at: number }>
 
 export const COOLDOWN_MS = 30 * 60 * 1000
+// The exit code `factory build` ends with when its PR waits on a question for the owner, rather than on another try.
+export const WAITING_ON_OWNER_EXIT = 3
+export const OWNER_RECHECK_MS = 6 * 60 * 60 * 1000
+const holdFor = (code: number) => (code === WAITING_ON_OWNER_EXIT ? OWNER_RECHECK_MS : COOLDOWN_MS)
 
 // The thin scheduler: keep a `factory build` running for each repo. A build that exits 0 is a clean poll and may
 // start again; one that exits non-zero pauses its repo until this process restarts. Nothing else is read.
@@ -97,9 +103,9 @@ export async function watch(config: WatchConfig, effects: WatchEffects, stop: Pr
       const pause = paused.get(repo.path)
       // Still cooling down: leave it. Past the cooldown: clear the pause and let it build again.
       if (pause) {
-        if (effects.now() - pause.at < COOLDOWN_MS) continue
+        if (effects.now() - pause.at < holdFor(pause.code)) continue
         paused.delete(repo.path)
-        effects.log(`cooldown elapsed for ${repo.path}; letting it build again.`)
+        effects.log(pause.code === WAITING_ON_OWNER_EXIT ? `no answer yet for ${repo.path}; checking it for one committed by hand.` : `cooldown elapsed for ${repo.path}; letting it build again.`)
       }
       const handle = effects.startBuild(repo)
       running.set(repo.path, handle)
@@ -108,7 +114,11 @@ export async function watch(config: WatchConfig, effects: WatchEffects, stop: Pr
         running.delete(repo.path)
         if (!stopping && code !== 0) {
           paused.set(repo.path, { code, at: effects.now() })
-          effects.log(`factory build for ${repo.path} exited ${code}; pausing it for ${COOLDOWN_MS / 60000} min.`)
+          effects.log(
+            code === WAITING_ON_OWNER_EXIT
+              ? `factory build for ${repo.path} is waiting on the owner; holding it until they answer.`
+              : `factory build for ${repo.path} exited ${code}; pausing it for ${COOLDOWN_MS / 60000} min.`,
+          )
         }
       })
     }

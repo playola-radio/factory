@@ -11,7 +11,7 @@ import { readDesign } from '../lib/design.ts'
 import { runGate } from '../lib/gate.ts'
 import { watchPr } from '../lib/review.ts'
 import { recordApprovedPlan } from '../lib/readiness.ts'
-import { answersHash, buildDesign, buildNextPr, DEMO_OFF, NEEDS_OWNER, ownerBlocker, pullRequestTitle, recordingPushFailures } from '../lib/implement.ts'
+import { answersHash, buildDesign, buildNextPr, DEMO_OFF, NEEDS_OWNER, ownerBlocker, pullRequestTitle, recordingPushFailures, waitsOnOwner } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
 import { REVIEW_BOTS } from '../lib/repoConfig.ts'
 import type { RepoConfig, RiskFactor } from '../lib/repoConfig.ts'
@@ -902,15 +902,21 @@ test('conflicts with the base branch are handed to the implementer to resolve', 
   assert.match(prompts[1], /left conflicts/)
 })
 
-test('after three attempts a PR is left for the owner', async () => {
-  const { build, prompts, events } = await buildPr({ result: BLOCKED })
+test('after three attempts a PR waits on the owner, and a new answer grants three more', async () => {
+  const { report, build, prompts, events, workshop, repo } = await buildPr({ result: BLOCKED })
+  assert.equal(waitsOnOwner(report), false)
   await build()
-  await build()
-  const fourth = await build()
-  assert.equal(fourth.state, 'stopped')
-  assert.match(fourth.state === 'stopped' ? fourth.reason : '', /after 3 attempts/)
+  const third = await build()
+  assert.equal(third.state, 'stopped')
+  assert.equal(waitsOnOwner(third), true)
+  assert.match(third.state === 'stopped' ? third.reason : '', /Implementing it failed 3 times\. Answer on marge with what to change/)
+  assert.equal((await build()).state, 'stopped')
   assert.equal(prompts.length, 3)
   assert.equal(events().filter((type) => type === 'pr started').length, 3)
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Skip the simulator; the unit tests are enough.' : null)
+  await build()
+  assert.equal(prompts.length, 4)
+  assert.match(prompts[3], /Skip the simulator/)
 })
 
 const DEMO_OFF_RESULT: Implementation = { ...BLOCKED, blockers: [`${DEMO_OFF} no stand-in for the GitHub App, /v1/reviews answers 503`] }
@@ -936,7 +942,8 @@ test('ownerBlocker matches needs-owner and demo-off prefixes case-insensitively'
 test('an owner blocker with unchanged answers stops without implementing or spending an attempt', async () => {
   const { report, build, prompts, world } = await buildPr({ result: NEEDS_OWNER_RESULT })
   assert.equal(report.state, 'stopped')
-  assert.match(report.state === 'stopped' ? report.reason : '', /answer on marge .*Answers\.md on factory\/001-first\/pr-1\)/)
+  assert.match(report.state === 'stopped' ? report.reason : '', /answer on marge .*Answers\.md in the factory's worktree for factory\/001-first\/pr-1\)/)
+  assert.equal(waitsOnOwner(report), true)
   const again = await build()
   assert.equal(again.state, 'stopped')
   assert.equal(prompts.length, 1)
@@ -1016,12 +1023,64 @@ test('a large fix wave is reviewed again even when nothing critical was found', 
   assert.deepEqual([gateOf(report).state, reviews.length], ['clean', 2])
 })
 
-test('a critical finding still there in the third round stops the gate for the owner', async () => {
-  const { report, build, fixPrompts, events } = await buildPr({ breaks: [[P1], [P1], [P1]] })
-  assert.deepEqual([gateOf(report).state, fixPrompts.length], ['stopped at round limit', 2])
+const stoppedGate = (world: Awaited<ReturnType<typeof buildPr>>['world']) => {
+  const gate = world.store.prReport('owner/app', 1)?.gate
+  if (!gate) throw new Error('no gate ran')
+  return gate
+}
+
+test('a critical finding still there in the third round stops the gate and asks the owner how to go on', async () => {
+  const { report, build, fixPrompts, reviews, events, world } = await buildPr({ breaks: [[P1], [P1], [P1]] })
+  assert.equal(report.state, 'stopped')
+  assert.equal(waitsOnOwner(report), true)
+  assert.match(report.state === 'stopped' ? report.reason : '', /review gate is stuck after 3 rounds with 1 blocking finding\. Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on .*\[P1\] App.swift:10: crashes on an empty list/)
+  assert.deepEqual([stoppedGate(world).state, stoppedGate(world).answersHash, fixPrompts.length], ['stopped at round limit', null, 2])
   assert.equal(events().at(-1), 'gate stopped at round limit')
   const again = await build()
-  assert.match(again.state === 'stopped' ? again.reason : '', /ended "stopped at round limit": \[P1\] App.swift:10: crashes on an empty list/)
+  assert.equal(waitsOnOwner(again), true)
+  assert.deepEqual([reviews.length, fixPrompts.length], [3, 2])
+})
+
+test("the owner's answer to a stopped gate settles its findings first, then gates again with fresh rounds, and opens the PR once clean", async () => {
+  const { build, fixPrompts, reviews, opened, workshop, repo, world } = await buildPr({ breaks: [[P1], [P1], [P1], []] })
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Accept B1 as it is; empty lists never reach this screen.' : null)
+  const next = await build()
+  assert.equal(fixPrompts.length, 3)
+  assert.match(fixPrompts[2], /asked the owner how to go on\.\nTheir answer is now in `factory\/ready\/001-first\/Answers\.md`/)
+  assert.match(fixPrompts[2], /\*\*B1\*\* \[P1\] `App.swift:10`: crashes on an empty list/)
+  assert.equal(reviews.length, 4)
+  assert.equal(next.state, 'implemented')
+  assert.equal(opened.length, 1)
+  const gate = stoppedGate(world)
+  assert.deepEqual([gate.state, gate.rounds.map((round) => [round.round, round.answered ?? false])], ['clean', [[1, false], [2, false], [3, false], [4, true], [5, false]]])
+  assert.equal(gate.answersHash, answersHash('Accept B1 as it is; empty lists never reach this screen.'))
+})
+
+test('a gate that stops again after an answer asks again, and waits for the next answer', async () => {
+  const { build, fixPrompts, reviews, workshop, repo, world } = await buildPr({ breaks: [[P1], [P1], [P1], [P1], [P1], [P1]] })
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Try a stricter parser.' : null)
+  const next = await build()
+  assert.equal(waitsOnOwner(next), true)
+  assert.deepEqual([stoppedGate(world).state, stoppedGate(world).rounds.length, reviews.length, fixPrompts.length], ['stopped at round limit', 7, 6, 5])
+  await build()
+  assert.deepEqual([reviews.length, fixPrompts.length], [6, 5])
+})
+
+test('a gate stopped before answers were hashed onto it goes by the answers the implementer saw', async () => {
+  const { build, fixPrompts, world, workshop, repo } = await buildPr({ breaks: [[P1], [P1], [P1], []], answers: 'use port 9000' })
+  const saved = world.store.prReport('owner/app', 1)!
+  const { answersHash: _, ...legacy } = saved.gate!
+  world.store.savePrReport('owner/app', { ...saved, gate: legacy })
+  assert.equal(waitsOnOwner(await build()), true)
+  assert.equal(fixPrompts.length, 2)
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'use port 9000\n\nShip it as is.' : null)
+  await build()
+  assert.equal(fixPrompts.length, 3)
+})
+
+test('a gate that did not run is tried again rather than waiting on the owner', async () => {
+  const { report } = await buildPr({ breaks: ['fails', 'fails'] })
+  assert.equal(waitsOnOwner(report), false)
 })
 
 test('a review pass that fails twice is never reported as clean, and the next build runs the gate again', async () => {
@@ -1125,9 +1184,19 @@ test('a gate resumed after a pass died reviews only the code and passes not yet 
   assert.deepEqual([reviews.length, audited(), fixPrompts.length], [4, 2, 1])
 })
 
-test('a fix wave that leaves a check failing or a finding unsettled fails the gate', async () => {
-  const { report } = await buildPr({ breaks: [[P1]], fix: { dispositions: [], checks: [{ command: 'make test', passed: false }] } })
-  assert.deepEqual([gateOf(report).state, gateOf(report).problems], ['fix failed', ['Check failed: make test', 'Finding B1 was neither fixed nor declined.']])
+test('a fix wave that leaves a check failing or a finding unsettled fails the gate, and asks the owner', async () => {
+  const { report, world } = await buildPr({ breaks: [[P1]], fix: { dispositions: [], checks: [{ command: 'make test', passed: false }] } })
+  assert.deepEqual([stoppedGate(world).state, stoppedGate(world).problems], ['fix failed', ['Check failed: make test', 'Finding B1 was neither fixed nor declined.']])
+  assert.equal(waitsOnOwner(report), true)
+  assert.match(report.state === 'stopped' ? report.reason : '', /fix pass stopped\. Answer on marge .*: Check failed: make test; Finding B1 was neither fixed nor declined\./)
+})
+
+test("an answer to a failed fix pass hands the fixer what stopped it alongside the findings", async () => {
+  const { build, fixPrompts, workshop, repo } = await buildPr({ breaks: [[P1], []], fix: { checks: [{ command: 'make test', passed: false }] } })
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'make test needs the DB up; run make db first.' : null)
+  await build()
+  assert.equal(fixPrompts.length, 2)
+  assert.match(fixPrompts[1], /The last fix pass stopped on: Check failed: make test/)
 })
 
 test('a PR implemented before the gate existed goes through the gate without being built again', async () => {

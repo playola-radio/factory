@@ -75,12 +75,17 @@ export interface GateRound {
   excessAudited: boolean
   findings: GateFinding[]
   fix?: FixWave & { added: number; deleted: number }
+  // Set on the round that, after the gate stopped, settled the stopped round's findings again with the owner's answer.
+  // Its findings are those carried over, not a new review.
+  answered?: true
 }
 
 export interface GateReport {
   state: 'clean' | 'stopped at round limit' | 'did not run' | 'fix failed'
   rounds: GateRound[]
   problems: string[]
+  // Hash of the owner's Answers.md the gate ran with; null when there was none. A stopped gate runs again only once it changes.
+  answersHash?: string | null
 }
 
 export interface PullRequest {

@@ -50,7 +50,7 @@ function setup(options: { answers?: string } = {}) {
   const blocked: PrReport = { ...base, state: 'needs attention', number: 2, branch: BRANCH, worktree, problems: ['Blocked: needs owner: the model'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the model'] } }
   store.savePrReport('owner/app', blocked)
 
-  const paused: Paused = new Map([[clone, { code: 2, at: 0 }]])
+  const paused: Paused = new Map([[clone, { code: 3, at: 0 }]])
   const logs: string[] = []
   let wakes = 0
   const effects: AnswerEffects = {
@@ -114,7 +114,7 @@ test('the same answer sent again is not appended twice, and the branch is still 
   answerer.delivered([ID])
   assert.deepEqual(answerer.results(), [])
   git(remote, 'update-ref', '-d', `refs/heads/${BRANCH}`)
-  paused.set(clone, { code: 2, at: 0 })
+  paused.set(clone, { code: 3, at: 0 })
   answerer.receive([ANSWER])
   assert.equal(fs.readFileSync(path.join(worktree, ANSWERS), 'utf8').split(`marge-answer: ${ID}`).length, 2)
   assert.deepEqual(answerer.results(), [first])
@@ -125,7 +125,7 @@ test('an answer already waiting to be sent is not handled again', () => {
   const { answerer, paused, clone, remote } = setup()
   answerer.receive([ANSWER])
   git(remote, 'update-ref', '-d', `refs/heads/${BRANCH}`)
-  paused.set(clone, { code: 2, at: 0 })
+  paused.set(clone, { code: 3, at: 0 })
   answerer.receive([ANSWER])
   assert.equal(answerer.results().length, 1)
   assert.equal(git(remote, 'branch', '--list', BRANCH), '')
@@ -135,6 +135,7 @@ const NOT_WAITING = { id: ID, outcome: 'not_waiting', branch: null, commitSha: n
 
 for (const [name, change] of [
   ['the repo is paused for another reason', ({ paused, clone }) => paused.set(clone, { code: 1, at: 0 })],
+  ['the repo is paused to try again rather than to wait on the owner', ({ paused, clone }) => paused.set(clone, { code: 2, at: 0 })],
   ['the answer is for another PR', ({ answer }) => (answer.pr = 1)],
   ['the answer is for another design', ({ answer }) => (answer.design = '002-other')],
   ['the answer is for another run', ({ answer }) => (answer.runId = '11111111-2222-4333-8444-555555555555')],
@@ -155,6 +156,25 @@ for (const [name, change] of [
     assert.deepEqual([...world.paused], pausedBefore)
   })
 }
+
+for (const state of ['stopped at round limit', 'fix failed'] as const) {
+  test(`an answer for a PR whose review gate ended "${state}" is committed on its branch and un-pauses the repo`, () => {
+    const { answerer, store, blocked, paused, clone, remote } = setup()
+    const finding = { id: 'B1', severity: 'P1' as const, where: 'links.py:90', problem: 'a link slips past the filter' }
+    store.savePrReport('owner/app', { ...blocked, state: 'implemented', problems: [], implementation: { status: 'done', summary: '', checks: [], blockers: [] }, gate: { state, rounds: [{ round: 3, verdict: 'not clean', excessAudited: true, findings: [finding] }], problems: [] } })
+    answerer.receive([ANSWER])
+    assert.equal(answerer.results()[0].outcome, 'committed')
+    assert.equal(paused.has(clone), false)
+    assert.match(remoteLog(remote, '%s'), /record the owner's answer/)
+  })
+}
+
+test('an answer for a PR whose attempts ran out is committed, since a new answer grants another attempt', () => {
+  const { answerer, store, blocked } = setup()
+  store.savePrReport('owner/app', { ...blocked, attempts: 3, problems: ['Check failed: npm test'], implementation: { status: 'done', summary: '', checks: [], blockers: [] } })
+  answerer.receive([ANSWER])
+  assert.equal(answerer.results()[0].outcome, 'committed')
+})
 
 for (const [name, change] of [
   ['the repo is not paused (the watcher is building it)', ({ paused }) => paused.clear()],
@@ -178,7 +198,7 @@ test('a push that fails is logged, keeps the pause and reports nothing, so a res
   }
   answerer.receive([ANSWER])
   assert.deepEqual(answerer.results(), [])
-  assert.equal(paused.get(clone)?.code, 2)
+  assert.equal(paused.get(clone)?.code, 3)
   assert.match(logs.join('\n'), /network down/)
   effects.push = (cwd, _repoId, branch) => void git(cwd, 'push', '-q', 'origin', branch)
   answerer.receive([ANSWER])
@@ -195,7 +215,7 @@ test('a commit that fails leaves Answers.md as it was, reports nothing, and keep
   assert.deepEqual(answerer.results(), [])
   assert.equal(fs.readFileSync(path.join(worktree, ANSWERS), 'utf8'), 'Earlier answer\n')
   assert.equal(git(worktree, 'status', '--porcelain'), '')
-  assert.equal(paused.get(clone)?.code, 2)
+  assert.equal(paused.get(clone)?.code, 3)
   assert.match(logs.join('\n'), /Could not commit the owner's answer/)
 })
 
@@ -239,7 +259,7 @@ test('an ignored Answers.md fails instead of reporting HEAD, and removes the app
   answerer.receive([ANSWER])
   assert.deepEqual(answerer.results(), [])
   assert.equal(fs.existsSync(path.join(worktree, ANSWERS)), false)
-  assert.equal(paused.get(clone)?.code, 2)
+  assert.equal(paused.get(clone)?.code, 3)
   assert.match(logs.join('\n'), /ignored by git/)
 })
 
@@ -255,6 +275,6 @@ test('a failed push on a later answer in a batch keeps the repo paused', () => {
   answerer.receive([ANSWER, second])
   assert.equal(answerer.results().length, 1)
   assert.equal(answerer.results()[0].id, ID)
-  assert.equal(paused.get(clone)?.code, 2)
+  assert.equal(paused.get(clone)?.code, 3)
   assert.match(logs.join('\n'), /network down/)
 })

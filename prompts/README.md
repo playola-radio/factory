@@ -21,6 +21,8 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 - `situation-*.md` goes into `review-fix.md`: whether the PR is open, has conflicts or is already merged.
 - `onboard-*.md` goes into `onboard-fix.md`, one per requirement the repo does not meet: agent instructions, a QA section, a demo environment and a design canvas.
 - `evidence-*.md` goes into `implement.md` and `finish.md` as their evidence step: `screens` when the PR's plan section lists screenshots (a recording from the demo env), `no-screens` when it lists none (no recording; its interface changes instead).
+- `gate-declined.md` goes into the gate's review prompts once a fix has declined a finding, so neither pass raises it again.
+- `gate-answered.md` goes into `gate-fix.md` ahead of the findings when a gate that stopped for the owner runs again on their answer.
 - `no-delegation-*.md` goes into the reviewer prompts. The Claude one forbids skills, so it is never sent to a Claude run that writes code, which may use the skills its repo lists.
 
 The answer each prompt asks for is checked against its schema in `schemas/`.

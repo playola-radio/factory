@@ -3,12 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { acquireLock } from './build.ts'
-import { ownerBlocker } from './implement.ts'
+import { ownerQuestion } from './implement.ts'
 import type { Store } from './store.ts'
 import type { AnswerResult, OwnerAnswer } from './syncRules.ts'
+import { WAITING_ON_OWNER_EXIT } from './watch.ts'
 import type { Paused, RepoConfig } from './watch.ts'
 
-// Answers the owner sends from the report server for a build parked on an owner blocker. Each is committed alone onto
+// Answers the owner sends from the report server for a build parked on a question for the owner (see ownerQuestion). Each is committed alone onto
 // the waiting PR's own branch (never the base) and pushed, and the repo's pause is cleared so the watcher retries it.
 // Runs in the watcher's process, synchronously, so the watcher cannot start a build part-way through an answer.
 
@@ -46,8 +47,8 @@ function section(existing: string, answer: OwnerAnswer): string {
 export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
   const pending = new Map<string, AnswerResult>()
 
-  // The repo, PR report and worktree this answer is for; 'busy' while the watcher is retrying a build still on that
-  // blocker (it may park there again, so the answer waits for marge's next send); null when it is not on that blocker.
+  // The repo, PR report and worktree this answer is for; 'busy' while the watcher is running a build still on that
+  // question (it may park there again, so the answer waits for marge's next send); null when it is not on that question.
   const waitingFor = (answer: OwnerAnswer) => {
     for (const repo of effects.repos) {
       const repoId = effects.repoIdOf(repo.path)
@@ -56,12 +57,12 @@ export function createOwnerAnswerer(effects: AnswerEffects): OwnerAnswerer {
       if (claim.design !== answer.design) return null
       const current = claim.prs.find((pr) => effects.store.prReport(repoId, pr.number)?.review?.state !== 'merged')
       const report = current && effects.store.prReport(repoId, current.number)
-      if (current?.number !== answer.pr || !report || report.state !== 'needs attention' || !ownerBlocker(report)) return null
+      if (current?.number !== answer.pr || !report || !ownerQuestion(report)) return null
       if (!report.worktree || !fs.existsSync(report.worktree)) return null
-      // The watcher only un-pauses a repo to build it, and a build that stops on an owner blocker pauses it again.
+      // The watcher only un-pauses a repo to build it, and a build that stops on an owner question pauses it again.
       const pause = effects.paused.get(repo.path)
       if (!pause) return 'busy'
-      if (pause.code !== 2) return null
+      if (pause.code !== WAITING_ON_OWNER_EXIT) return null
       // Worktrees sit beside the repo's build lock (see bin/factory.ts); a build holding it makes acquireLock throw.
       return { repo, repoId, report, lock: path.join(path.dirname(report.worktree), 'build.pid') }
     }
