@@ -31,9 +31,13 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
   - to: the outside model, always on antigravity;
   - can edit files: no.
 - New `lib/compact.ts`, implementing Design.md decision 2:
-  - It exports `compactPr(files: string[], worktree: string, home: string): Promise<string>`. `files` are the step traces in lifecycle order, and it returns the text.
+  - It exports `compactPr(files: string[], home: string): Promise<string>`. `files` are the step traces in lifecycle order, and it returns the text.
+    - The worktree is the `cwd` of each file's first `system`/`init` line. When there is none, no worktree is rewritten.
+    - The worktree is replaced before `home`, since it sits under it, and an empty path is never replaced.
     - It reads each file with `readline` over `fs.createReadStream`. For each line it parses only `message.content`, `parent_tool_use_id`, `type`, `subtype`, `status`, `summary` and `structured_output`, never `tool_use_result`.
     - A line that is not JSON is skipped.
+    - An attempt marker reads `structured_output?.status ?? subtype ?? 'unknown'` and `structured_output?.blockers ?? []`. The gate-fix and review answers have `blockers` but no `status`.
+    - Cleaning runs in this order: strip ANSI codes, then the 2% binary check, then remove NULs and lone surrogates.
   - It exports constants named for decision 2's sizes and pattern:
     - `COMMAND_CHARS = 400`;
     - `OK_CHARS = 250`;
@@ -72,29 +76,44 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     - `FrictionInstance { signature; evidence; toolCallsLost; fixLocation: 'host' | 'repo' | 'factory'; fixHint }`.
     - `PrScore { scorer; scorerVersion; score: 1 | 0.6 | 0.2; passed; grader; instances: FrictionInstance[] }`. Both are exported from `lib/store.ts`, beside `MetricsReport`.
     - `ScoreLine = PrScore & { repo; design; pr }`.
-  - **`eligiblePrs(events, traceFolder, shared)`:**
+  - **`eligiblePrs(events, traceFolder)`:**
+    - It works out the shared folders itself, as `gatherRecords` does: `sharedTraceDirs` over `traceFolder` of every distinct `(repo in lower case, design)` in `events`.
     - It applies decision 1 and returns each PR's `{ repo, design, pr, runId, terminalAt, files }`, newest `terminalAt` first.
     - `files` holds the existing non-empty `implement-pr-<n>.jsonl`, then `gate-pr-<n>-round-<r>-fix.jsonl` by `r`, then `review-pr-<n>-round-<r>.jsonl` by `r`. It is matched by exact name, as in `lib/metrics.ts`'s `readTraces`.
     - `runId` comes from the resolved event list (next item).
   - **`readScores(file)`:** returns the `ScoreLine`s and skips any line that is not JSON with a logged warning.
     - `scored(lines, version)` is the set of `` `${repo.toLowerCase()}\n${design}\n${pr}` `` keys for `SCORER` at that version.
-  - **`checkAnswer(answer, compacted)`:** applies decision 4 and returns `{ instances, dropped: string[] }`, where `dropped` holds the reasons it logs.
+  - **`checkAnswer(answer, compacted)`:** applies decision 4 in this order, and returns `{ instances, dropped: string[] }`:
+    1. It collapses whitespace in and trims `evidence` and `fixHint`.
+    2. It drops, with a reason, an instance whose `evidence` or `fixHint` is then empty, whose `evidence` is not in the compacted text (both collapsed), or whose `signature` or `fixLocation` is invalid.
+    3. It clamps `toolCallsLost` to a whole number of at least 0.
+    4. It merges the remaining instances with the same signature.
+    5. It cuts `evidence` and `fixHint` to 200 characters.
+    `scoreRun` writes each `dropped` reason to its injected `log` (default `console.error`).
     - `scoreOf(instances)` returns `{ score, passed }` from the table.
   - **`gradePr(pr, deps)`:**
     - It compacts the PR and renders the prompt with `{{signatures}}`: one table row per signature, `` | <id> | `<pattern source>` | <fixLocation> | <fix> | ``.
     - It runs the judge via `deps.judge(prompt, tier)`, checks the answer and builds the `PrScore`.
   - **The real `judge`:**
     - It throws `Error('grading must never run on Claude')` before spawning if `SCORE_PROVIDER` (injectable for the test) is `claude`.
-    - It makes the scratch folder and spawns outside-voice as `ApiContract.md` says: `detached: true` so it can kill the group, and `env: { ...process.env, OUTSIDE_VOICE_PROVIDER: SCORE_PROVIDER }`.
-    - Every `POLL_MS` it calls `deps.buildRunning()`. When that is true, it kills `-pid` with `SIGKILL` and rejects with a `Yielded` error. It does the same, rejecting with a timeout error, after `CALL_TIMEOUT_MS`.
+    - It makes the scratch folder with `fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-score-')))`, since macOS's `/var/folders` is a link to `/private/var/folders` and outside-voice logs the real path. It then spawns outside-voice as `ApiContract.md` says: `detached: true` so it can kill the group, and `env: { ...process.env, OUTSIDE_VOICE_PROVIDER: SCORE_PROVIDER }`.
+    - It registers `SIGINT`, `SIGTERM` and `SIGHUP` handlers that kill the live child's group, as `lib/agents.ts` does. It attaches an `error` listener to `child.stdin`, so a child that exits early cannot raise an unhandled `EPIPE`.
+    - Every `POLL_MS` (injectable for tests) it calls `deps.buildRunning()`. When that is true, it kills `-pid` with `SIGKILL` and rejects with a `Yielded` error. It does the same, rejecting with a timeout error, after `CALL_TIMEOUT_MS`.
     - It reads `answer.json`, then finds `grader` in outside-voice's log by `dir === scratch`. The scratch folder is removed in `finally`.
-  - **`buildRunning(home)`:** true when `lockHeld` (from `lib/build.ts`) is true for any `worktrees/*/build.pid`.
+  - **`buildRunning(home)`:** true when `lockHeld` (from `lib/build.ts`) is true for `build.pid` in any directory entry of `worktrees/`. A missing `worktrees/` is false, and plain files such as `.DS_Store` are skipped (`readdirSync` with `withFileTypes`).
   - **`scoreRun({ limit, tier, replayVersion }, deps)`:**
     - It loops over eligible PRs not yet scored at the version. Before each PR, `buildRunning()` true means it logs `a build is running; stopping` and returns.
     - After each graded PR it appends the `ScoreLine` to `scores.jsonl`. Unless replaying, it then calls `store.record({ runId, repo, design, pr, at: now, type: 'pr scored' }, score)`, so `record` saves the artifact.
     - A `Yielded` error returns at once. Any other error logs `failed … : <message>`, and after two in a row it returns exit 1.
     - It prints the lines `ApiContract.md` gives and returns the exit code.
-  - **Version check:** replay versions are validated as decision 8 says, with `Error('a replay version must not be a whole number: <v>')` and `Error('--version needs --replay')`.
+  - **`checkOptions({ replay, version, limit, tier })`**, called by `bin/factory.ts` before anything else. It throws:
+    - `Error('--replay needs --version')`;
+    - `Error('--version needs --replay')`;
+    - `Error('a replay version must not be a whole number: <v>')`;
+    - `Error('a replay version is 1 to 32 lower-case letters, digits, dots, underscores or hyphens: <v>')`;
+    - `Error('--limit must be a whole number of at least 1')`;
+    - `Error('--tier must be heavy, mid or light')`.
+    `bin/factory.ts` prints the message and exits 1.
 - `lib/store.ts`:
   - `'pr scored'` joins the `FactoryEvent['type']` union.
   - `saveReport` and `record` accept `PrScore`.
@@ -106,7 +125,8 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
   - `score` with `--limit`, `--tier`, `--replay` (boolean) and `--version`, plus the usage text from `ApiContract.md`.
   - It reads `known-signatures.json` beside `bin/` as `metrics` does, builds the trace-folder mapping with `traceFolderFor`, and sets `process.exitCode` from `scoreRun`.
 - New `bin/calibrate-friction.ts`, run by hand only:
-  - It takes an answer-key path and an output folder. For each run in the key, it compacts that one implement trace with `compactPr` and grades it with the real `judge` at `--tier` (default heavy).
+  - It takes an answer-key path and an output folder. Each run's `trace` is resolved under `$FACTORY_HOME/runs`.
+  - For each run, it compacts that one implement trace with `compactPr`, renders the prompt with `known-signatures.json`, and grades it with the real `judge` at `--tier` (default heavy).
   - It writes `<id>.compact.txt` and `<id>.json` (the checked instances) to the folder.
   - It writes nothing else and records nothing. It is how the "Done when" calibration check is rerun, with the blind matching then done as Design.md describes.
   - It is not run by `npm test`.
@@ -126,14 +146,18 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
   - a top-level `tool_use_result` holding `SECRET_MARKER` never appears;
   - a subagent call is tagged `(sub)` and numbered in sequence;
   - two `result` lines give two attempt markers with `status` and `blockers`;
-  - the worktree path prints as `<wt>` and the home folder as `~`;
+  - the worktree path from the `init` line prints as `<wt>` even though it sits under the home folder, which prints as `~`;
+  - a trace with no `init` line rewrites only the home folder;
+  - a gate-fix `result` with `blockers` and no `status` prints `status=success` (its subtype), not `undefined`;
+  - text with ANSI colour codes is not taken for binary;
   - a compacted text over 240 KB keeps exactly the first 80 KB and last 160 KB at line ends, with the omitted marker;
   - two files in order print their `=== <name> ===` headers in order and number calls across both.
 - `test/score.test.ts`:
   - `eligiblePrs`:
     - leaves out a PR with no `pr merged`/`pr closed`;
     - leaves out a PR whose latest `pr started` comes after its `pr merged`;
-    - leaves out a PR with no traces, or with a shared trace folder;
+    - leaves out a PR with no traces;
+    - leaves out both PRs of two repos whose trace folders collide;
     - orders by terminal time, newest first;
     - lists `implement`, then gate fixes by round, then reviews by round;
     - gives a legacy line with no `runId` the same `runId` that `lib/sync.ts` sends for it.
@@ -141,7 +165,16 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     - drops an instance whose evidence is not in the text, even with spacing differences ignored, and keeps one that differs only in spacing;
     - merges two instances with the same signature, adding up `toolCallsLost`;
     - drops a bad `signature` or `fixLocation`;
-    - cuts a 300-character `fixHint` to 200 characters.
+    - cuts a 300-character `fixHint` to 200 characters;
+    - drops an instance whose `evidence` is empty or only spaces, even though every text contains the empty string;
+    - drops an invalid duplicate before merging, so it adds nothing to the merged `toolCallsLost`;
+    - and `scoreRun` writes each drop's reason to the injected `log`.
+  - `checkOptions`: `--replay` without `--version`, `--version` without `--replay`, `--version 2`, `--version Bad/Version`, `--limit 0` and `--tier huge` each throw their message.
+  - `buildRunning` on a real folder:
+    - true with `process.pid` in `worktrees/<repo>/build.pid`;
+    - false with a dead pid;
+    - false with no `worktrees/` folder;
+    - false, not a crash, with a stray `.DS_Store` file in `worktrees/`.
   - `scoreOf`: none gives 1/true, 9 calls 0.6/false, 10 calls 0.2/false.
   - `scoreRun`, with a fake `judge`:
     - grades 2 PRs, writing 2 `scores.jsonl` lines with exactly the nine keys, and 2 `pr scored` events whose artifacts are `pr_score` bodies with exactly the six keys;
@@ -152,11 +185,10 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     - one failure followed by a success grades the second PR and exits 0;
     - two failures in a row stop with exit 1 and leave the third PR alone;
     - a replay at `1-rc1` writes `scores.jsonl` lines only, and skips PRs already scored at `1-rc1` but not those scored at `1`;
-    - `--version 2` with `--replay` throws, and so does `--version` without `--replay`.
   - The real `judge`:
     - with the provider set to `claude`, it throws before spawning anything;
-    - with a fake `outside-voice` script on `PATH` that records its argv, cwd and `OUTSIDE_VOICE_PROVIDER` and then sleeps, a `buildRunning` that turns true kills the script's process group within one poll, and the scratch folder is gone afterwards;
-    - with a fake that writes an answer and a log row, `grader` reads `antigravity/<model>` from the row whose `dir` is the scratch folder.
+    - with a fake `outside-voice` script on `PATH` that records its argv, `$(pwd)` and `OUTSIDE_VOICE_PROVIDER` and then sleeps, at a 50 ms poll, a `buildRunning` that turns true kills the script's process group within one poll, and the scratch folder is gone afterwards;
+    - with a fake that writes an answer and a log row whose `dir` is its own `$(pwd)`, `grader` reads `antigravity/<model>`. That catches a scratch path left unresolved under macOS's linked temp folder.
   - Version pin: the SHA-256 of `prompts/score-env-friction.md` plus `schemas/score-env-friction.json` equals the value recorded in the test for `SCORER_VERSION` `1`, and the compactor constants equal decision 2's values. The failure message says to recalibrate and bump the version.
 - `test/snapshot.test.ts`: a `pr scored` event for PR 1, recorded after PR 2's last event, leaves PR 2's stage and `lastEventAt` unchanged, and PR 2 still reads `no_progress` once quiet for over an hour. A finished design with a later `pr scored` stays `done` with its `design finished` time.
 - `test/sync.test.ts`: a `pr scored` event with an artifact is sent with `kind: 'pr_score'` and the body unchanged.
@@ -188,7 +220,9 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
   - `digest({ records, designEvents, signatures, lines, window, version, eligible })` is pure and returns a summary.
     - `records` and `designEvents` come from phase 1's `gatherRecords`, and `summarize` gives the incidents.
     - `lines` come from `readScores`, filtered to `SCORER` and `version`, and joined to the window's PRs by `(repo lower case, design, pr)`.
+  - Score lines are de-duplicated by `(repo in lower case, design, pr)`, keeping the first, so a repeated line never counts twice.
   - **Summary:**
+    - the window and the PRs in it (`n`, from `summarize().counts.prs`);
     - `scored` / `eligible`, where `eligible` counts the window's PRs that `eligiblePrs` returns;
     - `passed` of `scored`;
     - how many scored `1`, `0.6` and `0.2`.
@@ -237,8 +271,14 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
   - A tie on `fixLocation` resolves to `factory`.
   - With no candidates, the section prints `none`.
   - A PR first started outside `--days` is counted nowhere.
+  - A score line repeated for the same PR and version counts once.
+  - The command, run as `test/metrics.test.ts` runs `factory metrics`:
+    - `factory digest --days 30` prints the first line and the four section headings;
+    - `--version 1-rc1` prints that version in the first line;
+    - `--days 0` exits 1 naming `--days`.
 - `test/deploy.test.ts`:
-  - the score plist renders with the paths substituted, `Hour` 2 and no `RunAtLoad`;
+  - `com.playola.factory-score` joins the test's `LABELS`, so the existing plist checks cover it;
+  - the score plist renders with the paths substituted, `Hour` 2 and `Minute` 0, no `Weekday`, `RunAtLoad`, `KeepAlive` or `StartInterval`, `run-score.sh` as its program and `score.log` as both logs;
   - `install-launchd.sh com.playola.factory-score` bootstraps only that label and never boots out the watcher;
   - `install-launchd.sh nope` exits 1 and runs no `launchctl` command;
   - with no arguments it still loads all four;
