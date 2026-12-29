@@ -15,7 +15,8 @@ import { diskStore } from '../lib/store.ts'
 import { previewBody, realSyncEffects, repoIdOfClone, reportTarget, resolvedEvents, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { OnboardingSource } from '../lib/sync.ts'
 import { failureDetail, realGithubDeps } from '../lib/github.ts'
-import { buildRunning, checkOptions, outsideJudge, scoreRun } from '../lib/score.ts'
+import { digest, digestOptions, renderDigest } from '../lib/digest.ts'
+import { buildRunning, checkOptions, eligiblePrs, outsideJudge, readScores, scoreRun } from '../lib/score.ts'
 import type { ScoreOptions } from '../lib/score.ts'
 import { checkLoop, checkOnce, fileResultStore } from '../lib/repos.ts'
 import type { ResultStore, StoredResult } from '../lib/repos.ts'
@@ -34,6 +35,7 @@ import { designStatuses } from '../lib/readiness.ts'
 import { readRepoConfig } from '../lib/repoConfig.ts'
 import { readSettings } from '../lib/settings.ts'
 import { readSignatures } from '../lib/signatures.ts'
+import type { Signature } from '../lib/signatures.ts'
 import type { Review, Vendor } from '../lib/types.ts'
 
 const USAGE = `Usage:
@@ -73,6 +75,11 @@ const USAGE = `Usage:
                                   caused, newest first (--limit default 10, --tier default heavy), and send each score to the
                                   report server; stops when a build starts; --replay grades under a draft rubric named by
                                   --version (such as 2-rc1), kept in $FACTORY_HOME/scores.jsonl and not sent
+  factory digest [--days <n>] [--version <v>] [--config <path>]
+                                  rank the friction factory score found in the PRs first started in the last n UTC days
+                                  (default 30) by the tool calls it cost, with the known signatures and the new candidates
+                                  for known-signatures.json; --version reads the scores of one rubric (default the current
+                                  one); writes nothing and calls no model
 
   finalize exits 0 when the plan is finished, 2 when the plan needs fixing, 1 on an error.`
 
@@ -165,19 +172,39 @@ function score(configPath: string, options: ScoreOptions): Promise<number> {
   })
 }
 
+// What the factory's own files say about every PR, for `metrics` and `digest`.
+function gather(folder: ReturnType<typeof traceFolder>, signatures: Signature[]) {
+  return gatherRecords({
+    eventLog: path.join(HOME, 'events.jsonl'),
+    traceFolder: folder,
+    outsideLog: OUTSIDE_LOG,
+    worktreesDir: path.join(HOME, 'worktrees'),
+    signatures,
+  })
+}
+
+function digestText(configPath: string, given: { days?: string; version?: string }): string {
+  const { window, version } = digestOptions(given, new Date())
+  const signatures = readSignatures(SIGNATURES_FILE)
+  const folder = traceFolder(configPath)
+  const summary = digest({
+    ...gather(folder, signatures),
+    signatures,
+    lines: readScores(path.join(HOME, 'scores.jsonl')),
+    window,
+    version,
+    eligible: eligiblePrs(resolvedEvents(diskStore(HOME).eventLog()), folder),
+  })
+  return renderDigest(summary, window, version)
+}
+
 async function metrics(configPath: string, given: { since?: string; until?: string }, publish: boolean): Promise<string> {
   const lastWeek = publish && given.since === undefined && given.until === undefined
   const window = lastWeek ? publishWindow(new Date()) : reportWindow(given, new Date())
   const store = diskStore(HOME)
   if (publish && alreadyPublished(store, window)) return 'already published'
   const signatures = readSignatures(SIGNATURES_FILE)
-  const { records, designEvents } = gatherRecords({
-    eventLog: path.join(HOME, 'events.jsonl'),
-    traceFolder: traceFolder(configPath),
-    outsideLog: OUTSIDE_LOG,
-    worktreesDir: path.join(HOME, 'worktrees'),
-    signatures,
-  })
+  const { records, designEvents } = gather(traceFolder(configPath), signatures)
   const summary = summarize(records, designEvents, signatures, window)
   const text = renderReport(summary, window)
   if (!publish) return text
@@ -199,6 +226,7 @@ async function main() {
       author: { type: 'string' },
       base: { type: 'string' },
       config: { type: 'string' },
+      days: { type: 'string' },
       limit: { type: 'string' },
       model: { type: 'string' },
       'one-design': { type: 'boolean' },
@@ -348,6 +376,10 @@ async function main() {
   if (command === 'score' && rest.length === 0) {
     const options = checkOptions(values)
     process.exitCode = await score(values.config || path.join(HOME, 'watch.json'), options)
+    return
+  }
+  if (command === 'digest' && rest.length === 0) {
+    console.log(digestText(values.config || path.join(HOME, 'watch.json'), { days: values.days, version: values.version }))
     return
   }
   if (command !== 'finalize' || rest.length < 1 || rest.length > 2) throw new Error(USAGE)

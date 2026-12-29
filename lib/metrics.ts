@@ -53,7 +53,7 @@ export interface Sources {
 
 type Json = Record<string, unknown>
 
-const DAY_MS = 24 * 60 * 60 * 1000
+export const DAY_MS = 24 * 60 * 60 * 1000
 const DEFAULT_DAYS = 30
 const PUBLISHED_DAYS = 7
 const HEADLINE_SIGNATURES = 3
@@ -83,7 +83,7 @@ const INCIDENTS = [DISK_REFUSAL, ABANDONED, ...Object.values(PR_INCIDENTS), REST
 // Commands that show the design, the plan or the signature list, which quote every pattern without hitting any.
 const QUOTES_PATTERNS = ['factory/ready/', 'factory/done/', 'known-signatures.json', 'docs/run-scoring-roadmap.md']
 
-const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10)
+export const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10)
 
 function checkedDay(flag: string, day: string): string {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00.000Z`) : NaN
@@ -277,10 +277,14 @@ function incidentsOf(record: PrRecord): Set<string> {
   return new Set([...record.incidents, ...(record.starts > 1 ? [RESTARTED] : []), ...(record.outside.failed > 0 ? [OUTSIDE_FAILED] : [])])
 }
 
+const inWindow = (at: string | null, { since, until }: Window) => at !== null && at.slice(0, 10) >= since && at.slice(0, 10) <= until
+
+// A PR belongs to the window its first start falls in.
+export const startedIn = ({ firstStartedAt }: PrRecord, window: Window) => inWindow(firstStartedAt, window)
+
 export function summarize(records: PrRecord[], designEvents: DesignEvent[], signatures: Signature[], window: Window): Summary {
-  const inWindow = (at: string | null): at is string => at !== null && at.slice(0, 10) >= window.since && at.slice(0, 10) <= window.until
-  const prs = records.filter((record) => inWindow(record.firstStartedAt))
-  const events = designEvents.filter((event) => inWindow(event.at))
+  const prs = records.filter((record) => startedIn(record, window))
+  const events = designEvents.filter((event) => inWindow(event.at, window))
   const merged = prs.filter((record) => record.merged).length
   const withClaude = prs.filter((record) => record.claudeResults > 0)
   const withOutside = prs.filter((record) => record.outside.calls > 0)
@@ -328,7 +332,7 @@ export function summarize(records: PrRecord[], designEvents: DesignEvent[], sign
 
 const DOLLARS = 'API-equivalent (flat-rate plans; a measure of plan use, not money spent)'
 
-const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+export const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
 const show = (value: number | null, digits = 0) => (value === null ? '—' : value.toFixed(digits))
 const showUsd = (value: number | null) => (value === null ? '—' : `$${value.toFixed(2)}`)
 
@@ -348,9 +352,16 @@ export function headline(summary: Summary, window: Window): string {
 }
 
 // Lines up every column but the last, which may be long.
-function table(rows: string[][]): string[] {
+export function table(rows: string[][]): string[] {
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)))
   return rows.map((row) => `  ${row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column]))).join('  ')}`.trimEnd())
+}
+
+export function incidentsSection({ counts, incidents }: Summary): string[] {
+  return [
+    `Incidents (n = ${counted(counts.prs, 'PR')}; ${DISK_REFUSAL} and ${ABANDONED} name no PR, so they count designs only)`,
+    ...table([['', 'PRs', 'designs'], ...incidents.map(({ name, prs, designs }) => [name, String(prs), String(designs)])]),
+  ]
 }
 
 export function renderReport(summary: Summary, window: Window): string {
@@ -393,10 +404,7 @@ export function renderReport(summary: Summary, window: Window): string {
         row('Gate findings declined', efficiency.declined, whole),
       ]),
     ],
-    [
-      `Incidents (n = ${prs}; ${DISK_REFUSAL} and ${ABANDONED} name no PR, so they count designs only)`,
-      ...table([['', 'PRs', 'designs'], ...summary.incidents.map((incident) => [incident.name, String(incident.prs), String(incident.designs)])]),
-    ],
+    incidentsSection(summary),
     [
       `Known friction (n = ${prs}, ${counts.withClaude} with Claude traces)`,
       ...table([['', 'PRs', 'designs', 'fix in', 'fix'], ...summary.signatures.map((hit) => [hit.id, String(hit.prs), String(hit.designs), hit.fixLocation, hit.fix])]),
