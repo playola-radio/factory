@@ -8,7 +8,7 @@ import test from 'node:test'
 import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
-import type { Claim, FactoryEvent, PrReport, Store } from '../lib/store.ts'
+import type { Claim, FactoryEvent, PrReport, PrScore, Store } from '../lib/store.ts'
 import { previewBody, realSyncEffects, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
@@ -126,6 +126,24 @@ test('a weekly metrics report is sent as its own kind of artifact, beside a PR r
   assert.deepEqual(weekly, { runId: RUN, at, repo: 'playola-radio/factory', design: 'weekly-metrics', pr: null, type: 'metrics report', artifactId: id })
   assert.deepEqual(push.body.artifacts.map(({ id, kind }) => [id, kind]), [[opened.id, 'pr_report'], [id, 'metrics_report']])
   assert.deepEqual(push.body.artifacts[1], { id, kind: 'metrics_report', at, body: report })
+})
+
+test("a PR's score is sent as its own kind of artifact, unchanged", async () => {
+  const store = diskStore(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-sync-')))
+  const at = '2026-12-30T08:14:07.512Z'
+  const score: PrScore = {
+    scorer: 'env_friction',
+    scorerVersion: '1',
+    score: 0.6,
+    passed: false,
+    grader: 'antigravity/gemini-4-neon-high',
+    instances: [{ signature: 'playwright-cli-missing', evidence: 'playwright-cli not found', toolCallsLost: 3, fixLocation: 'host', fixHint: 'Install playwright-cli.' }],
+  }
+  store.record({ at, repo: 'owner/app', design: '001-first', runId: RUN, pr: 1, type: 'pr scored' }, score)
+  const [push] = (await run({ store })).pushes
+  const [{ id, ...sent }] = push.body.events
+  assert.deepEqual(sent, { runId: RUN, at, repo: 'owner/app', design: '001-first', pr: 1, type: 'pr scored', artifactId: id })
+  assert.deepEqual(push.body.artifacts, [{ id, kind: 'pr_score', at, body: score }])
 })
 
 test('with nothing new, a heartbeat with the latest state still goes every minute', async () => {

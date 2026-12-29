@@ -204,13 +204,14 @@ Types today:
 - The review gate: `gate started`, `gate pass cached`, `gate clean`, `gate stopped at round limit`,
   `gate did not run`, `gate fix failed`.
 - The pull request: `pr opened`, `review started`, `review round`, `pr waiting on owner`, `pr merged`, `pr closed`,
-  `git push failed`.
+  `git push failed`, `pr scored`. A `pr scored` is not a build stage: it carries the PR's grade for environment friction
+  and can arrive long after the PR merged, so do not let it change what a build's state shows.
 - The factory's weekly report: `metrics report`. It is not a build, so do not show it as one: its `repo` is the
   factory's own, its `design` is always `weekly-metrics`, and its `runId` is shared by every report of the same window.
 
 ### Artifacts: the reports behind events
 
-A copy of the factory's report on a PR, or of its weekly metrics report, taken as an event was recorded. A report never changes once sent, and the
+A copy of the factory's report on a PR, of a finished PR's score, or of its weekly metrics report, taken as an event was recorded. A report never changes once sent, and the
 factory deletes its copy once accepted, so the server's is the one that lasts. Recordings and screenshots stay on
 GitHub; a report holds only their addresses.
 
@@ -218,7 +219,7 @@ GitHub; a report holds only their addresses.
 |---|---|---|
 | `artifacts` | array, ≤ 50 | The reports this push's events point to; may be empty. |
 | `.id` | UUID, unique within `artifacts` | Today the same as the id of its event. |
-| `.kind` | string, 1–40 chars | Today `pr_report`, or `metrics_report` on a `metrics report` event. |
+| `.kind` | string, 1–40 chars | Today `pr_report`, `pr_score` on a `pr scored` event, or `metrics_report` on a `metrics report` event. |
 | `.at` | UTC time | When the report was taken: its event's `at`. |
 | `.body` | object, at most 256 KiB (262,144 bytes) as UTF-8 JSON | The report. Store it as sent. |
 
@@ -245,6 +246,18 @@ A `metrics_report` body (`MetricsReport` in `lib/store.ts`) is what `factory met
 |---|---|
 | `since`, `until` | The window's first and last day, as `YYYY-MM-DD` UTC days, both included. |
 | `text` | The report exactly as printed: plain text laid out in columns, so show it in a fixed-width font. |
+
+A `pr_score` body (`PrScore` in `lib/store.ts`) is what `factory score` found in one finished PR's run. A PR gets one per
+`scorerVersion`; keep them all and never mix two versions in one figure.
+
+| Field | Meaning |
+|---|---|
+| `scorer` | Which judge gave the verdict. Always `env_friction`. |
+| `scorerVersion` | Which version of its rubric, a whole number as a string, such as `"1"`. |
+| `score` | `1` with no friction, `0.6` when it cost fewer than 10 tool calls, `0.2` when it cost 10 or more. |
+| `passed` | Whether `score` is at least 0.8. |
+| `grader` | The model that graded, as `<provider>/<model>`; `<provider>/<tier>` when the model is not known. |
+| `instances` | The friction found, possibly none, at most one per `signature`: `signature` (an id in `known-signatures.json`, or a new one in the same form), `evidence` (1–200 characters quoted from the run, on one line), `toolCallsLost` (a whole number of at least 0), `fixLocation` (`host`, `repo` or `factory`) and `fixHint` (1–200 characters, on one line). |
 
 A report over 256 KiB is sent as `{ "omitted": "<why>" }` instead.
 

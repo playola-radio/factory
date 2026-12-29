@@ -71,6 +71,8 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
       workshop.merge(number, github.head)
       const questions = unanswered.filter((item) => item.fromOwner)
       if (questions.length > 0) {
+        // The wait for the owner is over: this is the build at work again, which `factory score` gives way to.
+        record('review started')
         for (const { item, reply } of await ask(questions, [], 'merged', github.head)) if (reply) workshop.reply(number, item, reply.reply, false)
       }
       workshop.discardWorktree(worktree, branch, claim.base)

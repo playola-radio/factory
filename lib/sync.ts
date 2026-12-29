@@ -48,7 +48,7 @@ export interface SyncEffects {
 
 interface Artifact {
   id: string
-  kind: 'pr_report' | 'metrics_report'
+  kind: 'pr_report' | 'metrics_report' | 'pr_score'
   at: string
   body: object
 }
@@ -105,11 +105,18 @@ function readLog(text: string, log: (message: string) => void, cursor: number): 
   return lines
 }
 
+// The log's events as they are sent, with the ids and run ids older lines lack filled in the same way.
+export function resolvedEvents(text: string): LoggedEvent[] {
+  return readLog(text, () => {}, 0).flatMap(({ event }) => (event ? [event] : []))
+}
+
+const ARTIFACT_KINDS: Partial<Record<LoggedEvent['type'], Artifact['kind']>> = { 'metrics report': 'metrics_report', 'pr scored': 'pr_score' }
+
 function readArtifact(store: Store, event: LoggedEvent): Artifact | null {
   const id = event.artifactId
   if (!id) return null
   const body = store.artifact(id)
-  return body && { id, kind: event.type === 'metrics report' ? 'metrics_report' : 'pr_report', at: event.at, body }
+  return body && { id, kind: ARTIFACT_KINDS[event.type] ?? 'pr_report', at: event.at, body }
 }
 
 // One push built from one full read of the state, carrying the oldest history the report server has not accepted yet.

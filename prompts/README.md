@@ -15,6 +15,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 | `review-fix.md` | Reviewers commented, a check failed or the base branch conflicts; also to answer the owner's questions on a PR it just merged | Claude | yes |
 | `owner-brief.md` | A PR stops on a question for the owner (a stuck review gate, attempts run out, an owner blocker), once per stop | Claude | no |
 | `review-plan.md` | `factory finalize` reviews a plan | the other model than the plan's author | no |
+| `score-env-friction.md` | `factory score` grades a finished PR | the outside model, always on antigravity | no |
 
 `parts/` holds the sentences code picks between:
 
