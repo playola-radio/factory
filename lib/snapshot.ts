@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { ownerQuestion } from './implement.ts'
+import { ownerDetails, ownerQuestion } from './implement.ts'
 import { designStatuses } from './readiness.ts'
 import type { Claim, FactoryEvent, PrReport } from './store.ts'
 import { DESIGN } from './syncRules.ts'
@@ -40,8 +40,9 @@ export interface Build {
   reason: string
   pr: { position: number; total: number; number: number | null; url: string | null }
   lastEventAt: string
-  // Set only while the build is parked on a question the owner can answer from the report server.
-  ownerBlocker?: { design: string; pr: number }
+  // Set only while the build is parked on a question the owner can answer from the report server. `question` is the
+  // full write-up in Markdown: the question, the briefing when one was written, then every detail the factory recorded.
+  ownerBlocker?: { design: string; pr: number; question: string }
 }
 
 export const CATALOG = {
@@ -61,6 +62,15 @@ const QUIET_MS = 60 * 60 * 1000
 // A build still writing its agent trace this recently is working through a long phase, not stalled.
 const PROGRESS_FRESH_MS = 5 * 60 * 1000
 const DONE_SHOWN_MS = 24 * 60 * 60 * 1000
+// The most of a write-up one build sends; the report server takes up to this much (see docs/reporting.md).
+export const MAX_QUESTION_CHARS = 100_000
+
+function writeUp(report: PrReport, question: string): string {
+  const parts = [`**${question}**`, report.ownerBrief, `# The raw details\n\n${ownerDetails(report)}`].filter((part): part is string => Boolean(part))
+  const text = parts.join('\n\n---\n\n')
+  const cut = '\n\n_…cut here: the rest is in the PR report on the factory._'
+  return text.length <= MAX_QUESTION_CHARS ? text : text.slice(0, MAX_QUESTION_CHARS - cut.length) + cut
+}
 
 function stageAfter(type: FactoryEvent['type'] | undefined): number {
   if (type === 'pr implemented' || type?.startsWith('gate ')) return 1
@@ -119,7 +129,7 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
     reason: oneLine(reason),
     pr: { position: index + 1, total: claim.prs.length, number: report?.pullRequest?.number ?? null, url: report?.pullRequest?.url ?? null },
     lastEventAt,
-    ...(question && DESIGN.test(claim.design) && { ownerBlocker: { design: claim.design, pr: claim.prs[index].number } }),
+    ...(question && report && DESIGN.test(claim.design) && { ownerBlocker: { design: claim.design, pr: claim.prs[index].number, question: writeUp(report, question) } }),
   }
 }
 

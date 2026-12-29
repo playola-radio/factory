@@ -8,7 +8,7 @@ import { runGate } from './gate.ts'
 import { watchPr } from './review.ts'
 import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
 import { readApprovedPlan } from './readiness.ts'
-import type { Claim, GateReport, Implementation, PrReport, PullRequest } from './store.ts'
+import type { Claim, GateFinding, GateReport, Implementation, PrReport, PullRequest } from './store.ts'
 import type { PlannedPr } from './types.ts'
 import { branchProblems, planIsIntact } from './workshop.ts'
 import type { Workshop } from './workshop.ts'
@@ -84,26 +84,58 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     return watchPr(pr, claim, opened, world, workshop)
   }
   const answersIn = (report: PrReport) => answersHash(workshop.ownerAnswers(claim.design, report.worktree))
+  // Stops for the owner with a briefing on why, written once per stop; a briefing that cannot be written leaves the
+  // owner the raw details (see ownerDetails) and is tried again the next time the stop is checked.
+  const askOwner = async (report: PrReport, question: string): Promise<PrBuildReport> => {
+    if (report.ownerBrief !== undefined) return ownerStop(report, question)
+    try {
+      let changed: string[] = []
+      try {
+        changed = workshop.changedPaths(report.worktree, claim.base)
+      } catch {
+        // The briefing can still read the plan section and the findings without the list.
+      }
+      const prompt = renderPrompt('owner-brief', {
+        ...designValues(readDesign(report.worktree, claim.design.slice(0, 3))),
+        pr_number: String(pr.number),
+        pr_title: pr.title,
+        base: claim.base,
+        branch: report.branch,
+        changed_files: changed.length === 0 ? 'not known' : changed.map((file) => `\`${file}\``).join(', '),
+        details: ownerDetails(report),
+        no_delegation: renderPrompt('parts/no-delegation-claude', {}),
+      })
+      const { brief } = await workshop.briefOwner(report.worktree, prompt, `brief-owner-pr-${pr.number}`)
+      if (brief.trim() === '') return ownerStop(report, question)
+      const briefed = { ...report, ownerBrief: brief.trim() }
+      world.store.savePrReport(claim.repo, briefed)
+      return ownerStop(briefed, question)
+    } catch (error) {
+      console.error(`Could not write the owner's briefing for PR ${pr.number}: ${(error as Error).message.split('\n')[0]}`)
+      return ownerStop(report, question)
+    }
+  }
   const gate = async (implemented: PrReport, answered = false): Promise<PrBuildReport> => {
-    const gated = { ...implemented, gate: await runGate(pr, claim, implemented, world, workshop, { answered, answersHash: answersIn(implemented) }) }
+    const { ownerBrief: _, ...fresh } = implemented
+    const gated = { ...fresh, gate: await runGate(pr, claim, implemented, world, workshop, { answered, answersHash: answersIn(implemented) }) }
     world.store.savePrReport(claim.repo, gated)
     if (gated.gate.state === 'clean') return openPr(gated)
     const question = ownerQuestion(gated)
-    return question ? ownerStop(gated, question) : gated
+    return question ? askOwner(gated, question) : gated
   }
   if (previous?.state === 'implemented') {
     if (previous.gate?.state === 'clean') return openPr(previous)
     if (!previous.gate || previous.gate.state === 'did not run') return gate(previous)
     // A gate stopped before this field existed ran with the answers the implementer saw.
     const answered = answersIn(previous) !== (previous.gate.answersHash !== undefined ? previous.gate.answersHash : (previous.answersHash ?? null))
-    return answered ? gate(previous, true) : ownerStop(previous, ownerQuestion(previous) ?? previous.gate.state)
+    return answered ? gate(previous, true) : askOwner(previous, ownerQuestion(previous) ?? previous.gate.state)
   }
   let attempts = previous?.attempts ?? (previous ? 1 : 0)
   // A new answer grants a fresh run, even once the attempts ran out; the same answers (or none) leave the build
   // waiting on the owner without spending an attempt.
   const question = previous && ownerQuestion({ ...previous, attempts })
   if (previous && question) {
-    if (answersIn(previous) === (previous.answersHash ?? null)) return ownerStop(previous, question)
+    if (answersIn(previous) === (previous.answersHash ?? null)) return askOwner(previous, question)
     attempts = 0
   }
 
@@ -181,25 +213,62 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   world.store.record({ ...event, at: world.now(), type: `pr ${report.state}` }, report)
   if (report.state === 'implemented') return gate(report)
   const asked = ownerQuestion(report)
-  return asked ? ownerStop(report, asked) : report
+  return asked ? askOwner(report, asked) : report
 }
 
-// What the owner is asked when a PR cannot go on without them, or null when another run can still get it further.
-// One answer on marge (or a commit of the design's Answers.md on the PR's branch) is the reply to any of them.
+// What the owner is asked when a PR cannot go on without them, or null when another run can still get it further. It
+// is a one-line headline; ownerDetails and the PR's ownerBrief say the rest. One answer on marge (or a commit of the
+// design's Answers.md on the PR's branch) is the reply to any of them.
 export function ownerQuestion(report: PrReport): string | null {
   if (report.state === 'needs attention') {
     const blocker = ownerBlocker(report)
     if (blocker) return `Once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for ${report.branch}): ${blocker}`
     if (report.attempts < MAX_ATTEMPTS) return null
-    return `Implementing it failed ${report.attempts} times. Answer on marge with what to change, and it is tried again: ${report.problems.join('; ')}`
+    return `Implementing it failed ${report.attempts} times. Read the briefing and answer on marge with what to change, and it is tried again.`
   }
   const gate = report.gate
   if (!gate || !GATE_STOPS.has(gate.state)) return null
-  const ask = 'Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on — and the gate runs again with your answer'
-  if (gate.state === 'fix failed') return `The review gate's fix pass stopped. ${ask}: ${gate.problems.join('; ')}`
-  const open = (gate.rounds.at(-1)?.findings ?? []).filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
-  const listed = open.map((finding) => `[${finding.severity}] ${finding.where}: ${finding.problem}`).join('; ')
-  return `The review gate is stuck after ${gate.rounds.length} rounds with ${open.length} blocking finding${open.length === 1 ? '' : 's'}. ${ask}: ${listed}`
+  const ask = 'Read the briefing and answer on marge with how to go on: ship it as is, take a different approach, or say what to focus on.'
+  if (gate.state === 'fix failed') return `The review gate's fix pass stopped (${gate.problems[0] ?? 'no reason given'}). ${ask}`
+  const open = blocking(gate.rounds.at(-1)?.findings ?? [])
+  const where = [...new Set(open.map((finding) => finding.where))].join(', ')
+  return `The review gate is stuck after ${gate.rounds.length} rounds with ${open.length} blocking finding${open.length === 1 ? '' : 's'} (${where}). ${ask}`
+}
+
+const blocking = (findings: GateFinding[]) => findings.filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
+const bullets = (lines: string[]) => (lines.length === 0 ? '_None._' : lines.map((line) => `- ${line}`).join('\n'))
+
+// Everything the factory recorded about why a PR stopped for the owner, in full and in Markdown: what the owner reads
+// after the briefing, and what the briefing is written from.
+export function ownerDetails(report: PrReport): string {
+  const sections: string[] = []
+  const where = `## Where the work is\n\nBranch \`${report.branch}\`, in the worktree \`${report.worktree}\` on the factory's machine.`
+  if (report.state === 'needs attention') {
+    sections.push(`## What stopped it\n\n${bullets(report.problems)}`)
+    sections.push(`## What the implementer said\n\n${report.implementation.summary.trim() || '_Nothing._'}`)
+    return [...sections, where].join('\n\n')
+  }
+  const gate = report.gate
+  if (!gate) return where
+  const finding = (item: GateFinding) => `#### ${item.id} [${item.severity}] \`${item.where}\`\n\n${item.problem}`
+  if (gate.problems.length > 0) sections.push(`## What stopped the fix pass\n\n${bullets(gate.problems)}`)
+  const last = gate.rounds.at(-1)
+  if (last) {
+    const open = gate.state === 'fix failed' ? last.findings : blocking(last.findings)
+    const rest = gate.state === 'fix failed' ? [] : last.findings.filter((item) => !open.includes(item))
+    sections.push(`## Open findings (round ${last.round})\n\n${open.map(finding).join('\n\n') || '_None._'}`)
+    if (rest.length > 0) sections.push(`## Minor findings from the same round, which do not block\n\n${rest.map(finding).join('\n\n')}`)
+  }
+  const history = gate.rounds.map((round) => {
+    const heading = `### Round ${round.round}${round.answered ? ': the findings above it settled again with your answer' : `: ${round.verdict}`}`
+    const found = round.answered ? '' : `\n\nFound:\n\n${bullets(round.findings.map((item) => `${item.id} [${item.severity}] \`${item.where}\`: ${item.problem}`))}`
+    const fix = round.fix
+      ? `\n\nThe fix (${round.fix.added} lines added, ${round.fix.deleted} deleted): ${round.fix.summary.trim()}\n\n${bullets(round.fix.dispositions.map((item) => `${item.id} ${item.action}${item.reason ? `: ${item.reason}` : ''}`))}`
+      : ''
+    return `${heading}${found}${fix}`
+  })
+  sections.push(`## Every round\n\n${history.join('\n\n')}`)
+  return [...sections, where].join('\n\n')
 }
 
 export function ownerBlocker(report: PrReport): string | null {

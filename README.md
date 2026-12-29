@@ -116,6 +116,7 @@ The factory also stops and asks you when another run on its own cannot get furth
 - implementing the PR failed three times. Answer with what to change.
 
 The factory stops retrying that PR, `factory build` exits 3, and the report server shows the build as `needs_you` with what is needed.
+At each such stop a read-only Claude run writes you a briefing: what the PR does, why it stopped, each open problem with an example, what was tried, the options with an answer to send for each, and a recommendation. Marge shows it beside the answer box, followed by every detail the factory recorded (`ownerBlocker.question` in the snapshot). If the briefing cannot be written, you get the raw details alone, and it is tried again at the next check.
 The watcher holds a repo in that state until you answer, rather than retrying it every 30 minutes; it still checks it every 6 hours, for an answer committed by hand.
 
 To answer, type it into the answer box on the build's page on marge.

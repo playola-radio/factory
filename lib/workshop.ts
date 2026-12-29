@@ -78,6 +78,8 @@ export interface Workshop {
   breakIt(worktree: string, prompt: string, step: string): Promise<{ findings: BreakFinding[] }>
   auditExcess(worktree: string, prompt: string, step: string): Promise<{ findings: ExcessFinding[] }>
   fix(worktree: string, prompt: string, step: string): Promise<FixWave>
+  // A read-only run that writes the owner a briefing on why a PR stopped for them.
+  briefOwner(worktree: string, prompt: string, step: string): Promise<{ brief: string }>
   head(worktree: string): string
   linesChanged(worktree: string, since: string): { added: number; deleted: number }
   commitMessages(worktree: string, base: string): string[]
@@ -289,6 +291,8 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
     breakIt: (worktree, prompt, step) => reviewer('gate-break', worktree, prompt, step) as Promise<{ findings: BreakFinding[] }>,
     auditExcess: (worktree, prompt, step) => reviewer('gate-excess', worktree, prompt, step) as Promise<{ findings: ExcessFinding[] }>,
     fix: (worktree, prompt, step) => writer('gate-fix', worktree, prompt, step) as Promise<FixWave>,
+    briefOwner: (worktree, prompt, step) =>
+      runAgent({ vendor: 'claude', model, prompt, schemaFile: schema('owner-brief'), cwd: worktree, runDir, step, timeoutMs: REVIEW_TIMEOUT_MS }) as Promise<{ brief: string }>,
     head: (worktree) => git(worktree, 'rev-parse', 'HEAD'),
     linesChanged(worktree, since) {
       const rows = git(worktree, 'diff', '--numstat', `${since}..HEAD`).split('\n').filter(Boolean).map((row) => row.split('\t'))
