@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { readDesign } from '../lib/design.ts'
 import { recordApprovedPlan } from '../lib/readiness.ts'
-import { CATALOG, countDesigns, snapshot } from '../lib/snapshot.ts'
+import { CATALOG, countDesigns, MAX_QUESTION_CHARS, snapshot } from '../lib/snapshot.ts'
 import type { LoggedEvent, WatchedRepo } from '../lib/snapshot.ts'
 import type { Claim, PrReport } from '../lib/store.ts'
 import type { PlannedPr } from '../lib/types.ts'
@@ -122,7 +122,8 @@ test('an owner blocker on a paused repo needs you, pointing at marge or the PR b
   const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
   const [needs] = snapshot([watched({ exitCode: 3 }, { 1: blocked })], events, NOW).builds
   assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for b1): needs owner: the voice model file`])
-  assert.deepEqual(needs.ownerBlocker, { design: CLAIM.design, pr: 1 })
+  assert.deepEqual([needs.ownerBlocker?.design, needs.ownerBlocker?.pr], [CLAIM.design, 1])
+  assert.match(needs.ownerBlocker?.question ?? '', /^\*\*Once it is handled, answer on marge .*needs owner: the voice model file\*\*\n\n---\n\n# The raw details\n\n## What stopped it\n\n- Blocked: x/)
   for (const exitCode of [1, 2]) {
     const [stopped] = snapshot([watched({ exitCode }, { 1: blocked })], events, NOW).builds
     assert.equal(stopped.status, 'stopped')
@@ -138,14 +139,29 @@ test('a gate stopped at its round limit needs you, asks how to go on, and can be
   const [build] = snapshot([watched({ exitCode: 3 }, { 1: stuck })], events, NOW).builds
   assert.equal(build.status, 'needs_you')
   assert.equal(build.currentStage, 1)
-  assert.match(build.reason, /^Needs you — the review gate is stuck after 3 rounds with 1 blocking finding\. Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on — and the gate runs again with your answer: \[P1\] links\.py:90: a link slips/)
-  assert.deepEqual(build.ownerBlocker, { design: CLAIM.design, pr: 1 })
+  assert.equal(build.reason, 'Needs you — the review gate is stuck after 3 rounds with 1 blocking finding (links.py:90). Read the briefing and answer on marge with how to go on: ship it as is, take a different approach, or say what to focus on.')
+  assert.deepEqual([build.ownerBlocker?.design, build.ownerBlocker?.pr], [CLAIM.design, 1])
+  const question = build.ownerBlocker?.question ?? ''
+  assert.match(question, /^\*\*The review gate is stuck/)
+  assert.match(question, /## Open findings \(round 3\)\n\n#### B1 \[P1\] `links\.py:90`\n\na link slips past the filter/)
+  assert.match(question, /## Minor findings from the same round, which do not block\n\n#### B1 \[P3\] `links\.py:50`/)
+  assert.match(question, /### Round 1: not clean/)
+})
+
+test("the write-up carries the PR's briefing ahead of the raw details, and is cut at the report server's limit", () => {
+  const finding = { id: 'B1', severity: 'P1' as const, where: 'links.py:90', problem: 'x'.repeat(MAX_QUESTION_CHARS) }
+  const rounds = [{ round: 1, verdict: 'not clean' as const, excessAudited: true, findings: [finding] }]
+  const stuck = report(1, { ownerBrief: '## Recommendation\n\nShip it.', gate: { state: 'stopped at round limit', rounds, problems: [] } })
+  const question = snapshot([watched({ exitCode: 3 }, { 1: stuck })], [], NOW).builds[0].ownerBlocker?.question ?? ''
+  assert.match(question, /\*\*\n\n---\n\n## Recommendation\n\nShip it\.\n\n---\n\n# The raw details/)
+  assert.equal(question.length, MAX_QUESTION_CHARS)
+  assert.match(question, /cut here: the rest is in the PR report on the factory\._$/)
 })
 
 test('the owner blocker names the current PR of the plan', () => {
   const blocked = report(2, { state: 'needs attention', implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: a key'] } })
   const [build] = snapshot([watched({ exitCode: 3 }, { 1: MERGED_1, 2: blocked })], [], NOW).builds
-  assert.deepEqual(build.ownerBlocker, { design: CLAIM.design, pr: 2 })
+  assert.deepEqual([build.ownerBlocker?.design, build.ownerBlocker?.pr], [CLAIM.design, 2])
 })
 
 test('only a build parked on an owner blocker carries one', () => {

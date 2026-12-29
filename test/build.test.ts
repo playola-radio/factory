@@ -597,7 +597,7 @@ test('uninstall removes the factory command linked into this repository', () => 
 
 const DONE: Implementation = { status: 'done', summary: 'built', checks: [{ command: 'make lint', passed: true }], blockers: [] }
 
-async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; answers?: string } = {}) {
+async function buildPr(options: { result?: Implementation; uncommitted?: string[]; commits?: string[]; worktree?: string; whileImplementing?: (worktree: string) => void; merge?: 'merged' | 'conflicts'; breaks?: (BreakFinding[] | 'fails' | 'limited' | 'throttled')[]; excess?: ExcessFinding[][]; fix?: Partial<FixWave>; lines?: { added: number; deleted: number }; github?: Partial<PullRequestState>[]; answer?: Partial<ReviewWave>; answerAction?: 'fixed' | 'declined' | 'answered'; reRecords?: boolean; evidence?: (PublishedEvidence | null)[]; publish?: Workshop['publishEvidence']; design?: DesignOptions; merged?: Record<string, MergedPullRequest | null>; changedPaths?: string[]; autoMerge?: boolean; riskFactors?: RiskFactor[]; answers?: string; brief?: string | 'fails' } = {}) {
   const { repo, world, events, eventLines } = setup([['001-first', true]], [], options.design)
   const started = startOrResume(repo, world, 'feature/x')
   assert.equal(started.state, 'started')
@@ -607,6 +607,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
   const reviews: string[] = []
   const auditPrompts: string[] = []
   const fixPrompts: string[] = []
+  const briefPrompts: string[] = []
   const opened: { branch: string; base: string; title: string; body: string }[] = []
   const mergedLookups: string[] = []
   // Each look at GitHub sees the next state; the last one repeats. With none given, the owner has approved.
@@ -647,6 +648,11 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       const wave = { summary: 'fixed', dispositions: ids.map((id) => ({ id, action: 'fixed' as const, reason: '' })), checks: [], blockers: [], ...options.fix }
       if (wave.dispositions.some((disposition) => disposition.action === 'fixed')) head = `gate-fix-${fixPrompts.length}`
       return wave
+    },
+    briefOwner: async (_worktree, prompt) => {
+      briefPrompts.push(prompt)
+      if (options.brief === 'fails') throw new Error('claude died')
+      return { brief: options.brief ?? '## What this PR does\n\nThe thing.' }
     },
     head: () => head,
     changedPaths: () => options.changedPaths ?? [],
@@ -700,7 +706,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
     wait: async () => void (did.waits += 1),
   }
   const build = () => buildNextPr(started.claim.prs, started.claim, world, workshop)
-  return { repo, report: await build(), build, prompts, merges, events, eventLines, claim: started.claim, world, workshop, mergedLookups, reviews, auditPrompts, fixPrompts, opened, audited: () => auditPrompts.length, reviewPrompts, replies, did, steps, design: () => buildDesign(started.claim.prs, started.claim, world, workshop) }
+  return { repo, report: await build(), build, prompts, merges, events, eventLines, claim: started.claim, world, workshop, mergedLookups, reviews, auditPrompts, fixPrompts, briefPrompts, opened, audited: () => auditPrompts.length, reviewPrompts, replies, did, steps, design: () => buildDesign(started.claim.prs, started.claim, world, workshop) }
 }
 
 test('the first PR is implemented on its own branch from the plan section', async () => {
@@ -909,7 +915,7 @@ test('after three attempts a PR waits on the owner, and a new answer grants thre
   const third = await build()
   assert.equal(third.state, 'stopped')
   assert.equal(waitsOnOwner(third), true)
-  assert.match(third.state === 'stopped' ? third.reason : '', /Implementing it failed 3 times\. Answer on marge with what to change/)
+  assert.match(third.state === 'stopped' ? third.reason : '', /Implementing it failed 3 times\. Read the briefing and answer on marge with what to change/)
   assert.equal((await build()).state, 'stopped')
   assert.equal(prompts.length, 3)
   assert.equal(events().filter((type) => type === 'pr started').length, 3)
@@ -1033,7 +1039,7 @@ test('a critical finding still there in the third round stops the gate and asks 
   const { report, build, fixPrompts, reviews, events, world } = await buildPr({ breaks: [[P1], [P1], [P1]] })
   assert.equal(report.state, 'stopped')
   assert.equal(waitsOnOwner(report), true)
-  assert.match(report.state === 'stopped' ? report.reason : '', /review gate is stuck after 3 rounds with 1 blocking finding\. Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on .*\[P1\] App.swift:10: crashes on an empty list/)
+  assert.match(report.state === 'stopped' ? report.reason : '', /review gate is stuck after 3 rounds with 1 blocking finding \(App.swift:10\)\. Read the briefing and answer on marge with how to go on: ship it as is, take a different approach, or say what to focus on\./)
   assert.deepEqual([stoppedGate(world).state, stoppedGate(world).answersHash, fixPrompts.length], ['stopped at round limit', null, 2])
   assert.equal(events().at(-1), 'gate stopped at round limit')
   const again = await build()
@@ -1088,6 +1094,34 @@ test('a gate stopped before answers were hashed onto it goes by the answers the 
   workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'use port 9000\n\nShip it as is.' : null)
   await build()
   assert.equal(fixPrompts.length, 3)
+})
+
+test('a stop for the owner is briefed once, from every detail recorded, and the briefing is kept on the report', async () => {
+  const { build, briefPrompts, world } = await buildPr({ breaks: [[P1], [P1], [P1]], brief: '## Recommendation\n\nShip it.' })
+  assert.equal(briefPrompts.length, 1)
+  assert.match(briefPrompts[0], /\*\*The work:\*\* PR 1, "/)
+  assert.match(briefPrompts[0], /## Open findings \(round 3\)\n\n#### B1 \[P1\] `App.swift:10`\n\ncrashes on an empty list/)
+  assert.match(briefPrompts[0], /### Round 1: not clean\n\nFound:\n\n- B1 \[P1\] `App.swift:10`: crashes on an empty list\n\nThe fix \(5 lines added, 5 deleted\): fixed\n\n- B1 fixed/)
+  assert.equal(world.store.prReport('owner/app', 1)?.ownerBrief, '## Recommendation\n\nShip it.')
+  await build()
+  assert.equal(briefPrompts.length, 1)
+})
+
+test('a briefing that cannot be written still stops for the owner, and is tried again on the next check', async () => {
+  const { report, build, briefPrompts, world } = await buildPr({ breaks: [[P1], [P1], [P1]], brief: 'fails' })
+  assert.equal(waitsOnOwner(report), true)
+  assert.equal(world.store.prReport('owner/app', 1)?.ownerBrief, undefined)
+  await build()
+  assert.equal(briefPrompts.length, 2)
+})
+
+test("a gate run again on the owner's answer drops the old briefing, and a new stop is briefed afresh", async () => {
+  const { build, briefPrompts, workshop, repo, world } = await buildPr({ breaks: [[P1], [P1], [P1], [P1], [P1], [P1]] })
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Try a stricter parser.' : null)
+  await build()
+  assert.equal(briefPrompts.length, 2)
+  assert.match(briefPrompts[1], /### Round 4: the findings above it settled again with your answer/)
+  assert.ok(world.store.prReport('owner/app', 1)?.ownerBrief)
 })
 
 test('a gate that did not run is tried again rather than waiting on the owner', async () => {
@@ -1200,7 +1234,7 @@ test('a fix wave that leaves a check failing or a finding unsettled fails the ga
   const { report, world } = await buildPr({ breaks: [[P1]], fix: { dispositions: [], checks: [{ command: 'make test', passed: false }] } })
   assert.deepEqual([stoppedGate(world).state, stoppedGate(world).problems], ['fix failed', ['Check failed: make test', 'Finding B1 was neither fixed nor declined.']])
   assert.equal(waitsOnOwner(report), true)
-  assert.match(report.state === 'stopped' ? report.reason : '', /fix pass stopped\. Answer on marge .*: Check failed: make test; Finding B1 was neither fixed nor declined\./)
+  assert.match(report.state === 'stopped' ? report.reason : '', /fix pass stopped \(Check failed: make test\)\. Read the briefing and answer on marge/)
 })
 
 test("an answer to a failed fix pass hands the fixer what stopped it alongside the findings", async () => {

@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["brief"],
+  "properties": {
+    "brief": { "type": "string" }
+  }
+}

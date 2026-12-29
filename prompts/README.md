@@ -13,6 +13,7 @@ Each prompt a run sends is saved beside its trace, as `~/.factory/runs/<run>/tra
 | `gate-fix.md` | A gate round found something | Claude | yes |
 | `onboard-fix.md` | A watched repo or an add request is missing something in its own files, once per repo | Claude | yes |
 | `review-fix.md` | Reviewers commented, a check failed or the base branch conflicts; also to answer the owner's questions on a PR it just merged | Claude | yes |
+| `owner-brief.md` | A PR stops on a question for the owner (a stuck review gate, attempts run out, an owner blocker), once per stop | Claude | no |
 | `review-plan.md` | `factory finalize` reviews a plan | the other model than the plan's author | no |
 
 `parts/` holds the sentences code picks between:

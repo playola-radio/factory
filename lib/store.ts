@@ -136,6 +136,8 @@ export interface PrReport {
   pullRequest?: PullRequest
   evidence?: PublishedEvidence
   review?: ReviewReport
+  // The briefing written for the owner when this PR stopped on a question for them; dropped when the PR moves on.
+  ownerBrief?: string
 }
 
 // The weekly report `factory metrics --publish` posted: its window (UTC days, both included) and its text as printed.
