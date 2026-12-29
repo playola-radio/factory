@@ -43,7 +43,6 @@ function factory() {
   return {
     home,
     store,
-    traceFolder,
     event,
     trace,
     // A PR that merged on the given December day.
