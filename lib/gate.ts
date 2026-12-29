@@ -35,6 +35,8 @@ const failure = (pass: string, round: number, { error, limited }: Failure) =>
 
 // `answered` resumes a gate that stopped for the owner, who has since answered: the stopped round's findings are settled
 // again first, with the answer in hand, and then the gate has its full rounds again. Earlier rounds stay on the report.
+// A gate that did not run after such an answer keeps its rounds through the one that settled it, so the findings the
+// owner accepted stay on the report and in the PR description, and is not settled again.
 export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, world: World, workshop: Workshop, options: { answered?: boolean; answersHash?: string | null } = {}): Promise<GateReport> {
   const { worktree } = report
   const event = { repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number }
@@ -46,7 +48,8 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     branch: report.branch,
     no_delegation: renderPrompt('parts/no-delegation-outside', {}),
   }
-  const earlier = options.answered ? (report.gate?.rounds ?? []) : []
+  const kept = report.gate?.rounds ?? []
+  const earlier = options.answered ? kept : kept.slice(0, kept.findLastIndex((round) => round.answered) + 1)
   const rounds: GateRound[] = [...earlier]
   const end = (state: GateReport['state'], problems: string[] = []): GateReport => {
     const gate = { state, rounds, problems, answersHash: options.answersHash ?? null }
@@ -129,7 +132,7 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
   }
 
   const first = earlier.length + 1
-  const stopped = earlier.at(-1)
+  const stopped = options.answered ? earlier.at(-1) : undefined
   if (stopped) {
     ensureDiskSpace(world, claim)
     const current: GateRound = { round: first, verdict: 'not clean', excessAudited: false, findings: stopped.findings, answered: true }

@@ -1056,6 +1056,18 @@ test("the owner's answer to a stopped gate settles its findings first, then gate
   assert.equal(gate.answersHash, answersHash('Accept B1 as it is; empty lists never reach this screen.'))
 })
 
+test("a gate that did not run after the owner's answer keeps the answered rounds, and does not settle them again", async () => {
+  const { build, fixPrompts, opened, workshop, repo, world } = await buildPr({ breaks: [[P1], [P1], [P1], 'fails', 'fails', []] })
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Accept B1 as it is.' : null)
+  await build()
+  assert.deepEqual([stoppedGate(world).state, fixPrompts.length], ['did not run', 3])
+  await build()
+  assert.equal(fixPrompts.length, 3)
+  const gate = stoppedGate(world)
+  assert.deepEqual([gate.state, gate.rounds.map((round) => [round.round, round.answered ?? false])], ['clean', [[1, false], [2, false], [3, false], [4, true], [5, false]]])
+  assert.match(opened[0].body, /Clean after 5 rounds/)
+})
+
 test('a gate that stops again after an answer asks again, and waits for the next answer', async () => {
   const { build, fixPrompts, reviews, workshop, repo, world } = await buildPr({ breaks: [[P1], [P1], [P1], [P1], [P1], [P1]] })
   workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Try a stricter parser.' : null)
