@@ -1,0 +1,144 @@
+{
+  "source": "Hand-scoring by three Claude subagents in the roadmap session (2026-12-24), session a0928f74-ead9-4666-92f8-9dc67274d80a, agents a4c22f2fa63c3a54c (batch A), a45dbd1435cb5768b (batch B), a9ec6da3ef88e53fe (batch C). Transcribed verbatim from their final reports; nothing added.",
+  "runs": [
+    {
+      "id": "A1", "trace": "playola-radio-ios-004-song-intros-from-music-build/traces/implement-pr-1.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 256, "confidence": "high",
+      "instances": [
+        {"id": "A1.1", "what": "SwiftLint plugin not enabled: xcodebuild test failed until -skipPackagePluginValidation", "evidence": "exit 65 … Testing cancelled because the build failed", "calls": 2, "fixLocation": "repo"},
+        {"id": "A1.2", "what": "Macros not enabled in demo-env; agent patched scripts/demo-env.sh with -skipMacroValidation", "evidence": "Macro \"CasePathsMacros\" … must be enabled before it can be used", "calls": 2, "fixLocation": "repo"},
+        {"id": "A1.3", "what": "No Simulator.app in Xcode 27.2 (make demo-env, open -a Simulator)", "evidence": "Unable to find application named 'Simulator'", "calls": 6, "fixLocation": "host"},
+        {"id": "A1.4", "what": "ux-evidence tsx socket path too long under the factory TMPDIR", "evidence": "listen EINVAL … .scratch/…/tsx-501/33313.pipe", "calls": 3, "fixLocation": "factory"},
+        {"id": "A1.5", "what": "Simulator microphone captured silence / mic permission undecided; recording blocked twice", "evidence": "sox not found … Mac mini Speakers … needs owner: macOS microphone permission for the iOS Simulator", "calls": 55, "fixLocation": "host"}
+      ],
+      "notCounted": []
+    },
+    {
+      "id": "A2", "trace": "playola-radio-ios-003-song-intro-uploads-build/traces/implement-pr-1.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 138, "confidence": "medium",
+      "instances": [
+        {"id": "A2.1", "what": "SwiftLint plugin validation, hit twice", "evidence": "Validate plug-in \"SwiftLintBuildToolPlugin\" … Plugin … must be enabled before it can be used", "calls": 4, "fixLocation": "repo"},
+        {"id": "A2.2", "what": "pfw-* skills missing", "evidence": "ls -d ~/.claude/skills/pfw* exited 1", "calls": 2, "fixLocation": "factory"},
+        {"id": "A2.3", "what": "demo-env pointed at a stale server checkout; agent set PLAYOLA_SERVER_DIR", "evidence": "/Users/margewatson/playola/playola has no 'make demo-env'", "calls": 5, "fixLocation": "host"},
+        {"id": "A2.4", "what": "demo-env: no Simulator.app", "evidence": "Unable to find application named 'Simulator' … make: *** [demo-env] Error 1", "calls": 2, "fixLocation": "host"},
+        {"id": "A2.5", "what": "Ambiguous: a pre-existing test hangs (race in the test's stub, not the agent's code); ~50 minutes", "evidence": "ListeningHistoryPageTests/detailJoinsAnInFlightLibraryRequest … did not complete within its 1800s timeout", "calls": 7, "fixLocation": "repo", "ambiguous": true}
+      ],
+      "notCounted": [
+        {"id": "A2.n1", "what": "Attempt 1 blocked on UX evidence because the page has no entry point in the product (a design gap, not environment)"}
+      ]
+    },
+    {
+      "id": "A3", "trace": "quick-interview-editor-001-tape-queue-and-auto-download-build/traces/implement-pr-3.jsonl",
+      "label": "minor_friction", "score": 0.6, "toolCalls": 129, "confidence": "medium",
+      "instances": [
+        {"id": "A3.1", "what": "Makefile does not quote test names passed in ONLY=", "evidence": "/bin/sh: -c: line 0: syntax error near unexpected token '('", "calls": 1, "fixLocation": "repo"},
+        {"id": "A3.2", "what": "make generate rewrites a tracked .xcscheme; agent reverted it inside other commands", "evidence": "git checkout of the .xcscheme inside other commands", "calls": 0, "fixLocation": "repo"}
+      ],
+      "notCounted": [
+        {"id": "A3.n1", "what": "Compile errors, the @Shared publish-timing bug and lint complexity: the agent's own code work"}
+      ]
+    },
+    {
+      "id": "A4", "trace": "playola-008-production-foundation-and-clip-intake-build/traces/implement-pr-3.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 134, "confidence": "low", "note": "borderline with minor",
+      "instances": [
+        {"id": "A4.1", "what": "Compose stack not running; agent read Makefile, setup-instance.sh, .conductor/settings.toml before finding .claude/worktree-setup.sh", "evidence": "docker compose ps showed no services", "calls": 5, "fixLocation": "repo"},
+        {"id": "A4.2", "what": "Pre-commit hook not installed in the worktree; agent re-implemented it, bind-mounted the repo; API_ENDPOINTS.md already failed prettier on base", "evidence": "[error] No files matching the pattern were found", "calls": 10, "fixLocation": "repo"}
+      ],
+      "notCounted": [
+        {"id": "A4.n1", "what": "fatal: not a git repository (#82) was the agent's own cd mistake", "evidence": "fatal: not a git repository"}
+      ]
+    },
+    {
+      "id": "B1", "trace": "playola-004-curator-uploaded-intros-build/traces/implement-pr-1.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 186, "confidence": "high",
+      "instances": [
+        {"id": "B1.1", "what": "No S3 in the demo environment; agent built an S3 and normalizer stand-in and committed it", "evidence": "chore(demo): local S3 and normalizer stand-in…", "calls": 12, "fixLocation": "repo"},
+        {"id": "B1.2", "what": "Stale production data in the demo (spins ran out, every station already had intros); setup reset twice, spins scheduled by hand", "evidence": "Error: stations not found: {\"withIntros\":null,…}", "calls": 40, "fixLocation": "repo"},
+        {"id": "B1.3", "what": "playwright-cli missing; probed the ux-evidence tool", "evidence": "playwright-cli not found", "calls": 6, "fixLocation": "host"},
+        {"id": "B1.4", "what": "zsh word-splitting ($D cp …) and a missing NODE_PATH inside the container", "evidence": "no such file or directory: docker compose --env-file …", "calls": 3, "fixLocation": "factory"},
+        {"id": "B1.5", "what": "sleep 240 blocked by the harness; switched to Monitor", "evidence": "Blocked: sleep 240 followed by…", "calls": 2, "fixLocation": "factory"},
+        {"id": "B1.6", "what": "No OpenAI key in the demo; wrote the transcript directly into the database", "evidence": "(no OpenAI key in demo)", "calls": 1, "fixLocation": "repo"}
+      ],
+      "notCounted": []
+    },
+    {
+      "id": "B2", "trace": "playola-010-interview-editor-spotlight-tasks-build/traces/implement-pr-1.jsonl",
+      "label": "minor_friction", "score": 0.6, "toolCalls": 57, "confidence": "medium",
+      "instances": [
+        {"id": "B2.1", "what": "Worktree setup slow; polled with sleep 240/90/120 until the Docker stack was up", "evidence": "sleep 240, sleep 90, sleep 120", "calls": 3, "fixLocation": "host"},
+        {"id": "B2.2", "what": "zsh glob", "evidence": "no matches found: --include=*.md", "calls": 1, "fixLocation": "factory"},
+        {"id": "B2.3", "what": "Wrong container path (/app/ vs /usr/src/app/)", "evidence": "ls: server/evidence-capture.jsonl: No such file", "calls": 1, "fixLocation": "repo"},
+        {"id": "B2.4", "what": "Swagger URL guessing: 4 URLs, 0 matches, plus docker compose restart server", "evidence": "4 URLs all returned 0 matches", "calls": 3, "fixLocation": "repo"}
+      ],
+      "notCounted": []
+    },
+    {
+      "id": "B3", "trace": "playola-011-model-and-api-change-comments-build/traces/implement-pr-2.jsonl",
+      "label": "minor_friction", "score": 0.6, "toolCalls": 28, "confidence": "medium", "note": "clean if zsh glob errors count as agent error",
+      "instances": [
+        {"id": "B3.1", "what": "zsh glob", "evidence": "(eval):1: no matches found: --include=*.yaml", "calls": 1, "fixLocation": "factory"}
+      ],
+      "notCounted": [
+        {"id": "B3.n1", "what": "cat: server/src/docs/index.js: No such file at call #4: the agent had cd'd into scripts/schema_changes the call before", "evidence": "cat: server/src/docs/index.js: No such file or directory"}
+      ]
+    },
+    {
+      "id": "B4", "trace": "playola-012-show-transitions-build/traces/implement-pr-1.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 161, "confidence": "medium",
+      "instances": [
+        {"id": "B4.1", "what": "Load timeouts in the full server suite while a pre-commit hook ran at the same time; probed ps, docker stats, uptime", "evidence": "Error: Command timed out … Timeout of 8000ms exceeded … did not complete within its 120s timeout", "calls": 6, "fixLocation": "host"},
+        {"id": "B4.2", "what": "Test databases missing after an &-backgrounded run died; partly self-inflicted (two runs overlapped)", "evidence": "604 failing … database \"servertest_1\" does not exist", "calls": 5, "fixLocation": "factory", "ambiguous": true},
+        {"id": "B4.3", "what": "Demo had no S3 bucket names; agent rewrote URLs to the public production bucket; no sound recorded", "evidence": "No sound is recorded", "calls": 3, "fixLocation": "repo"},
+        {"id": "B4.4", "what": "Demo website did not hot-reload the change; fixed with docker restart", "evidence": "grep -c \"white/15\" → 0", "calls": 3, "fixLocation": "repo"},
+        {"id": "B4.5", "what": "zsh: $P variable not word-split, plus a glob error", "evidence": "command not found: docker exec playola-demo-postgres-1 psql…", "calls": 3, "fixLocation": "factory"},
+        {"id": "B4.6", "what": "Finding Playwright: which playwright-cli and ls probes, then symlinked the ux-evidence node_modules", "evidence": "which playwright-cli", "calls": 3, "fixLocation": "host"}
+      ],
+      "notCounted": []
+    },
+    {
+      "id": "C1", "trace": "marge-web-006-repo-onboarding-build/traces/implement-pr-2.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 214, "confidence": "high",
+      "instances": [
+        {"id": "C1.1", "what": "Playwright missing from the repo; installed version does not match the cached browsers; hard-coded executablePath", "evidence": "browserType.launch: Executable doesn't exist at …/chromium_headless_shell-1217", "calls": 5, "fixLocation": "factory"},
+        {"id": "C1.2", "what": "Video recording broken (ffmpeg build missing, empty rec/, find / timeout, upgraded to playwright@1.65.2)", "evidence": "Executable doesn't exist at …/ms-playwright/ffmpeg-1011/ffmpeg-mac", "calls": 15, "fixLocation": "factory"},
+        {"id": "C1.3", "what": "macOS has no timeout", "evidence": "(eval):8: command not found: timeout", "calls": 1, "fixLocation": "host"},
+        {"id": "C1.4", "what": "Owner's shell profile alias broke a script; two image reads failed after it", "evidence": "(eval):1: defining function based on alias 'g'", "calls": 3, "fixLocation": "factory"}
+      ],
+      "notCounted": []
+    },
+    {
+      "id": "C2", "trace": "repo-001-repo-and-machine-settings-build/traces/implement-pr-2.jsonl",
+      "label": "clean", "score": 1.0, "toolCalls": 17, "confidence": "high",
+      "instances": [],
+      "notCounted": [
+        {"id": "C2.n1", "what": "Optional reads inside larger commands that cost nothing", "evidence": "cat: CLAUDE.md: No such file or directory; cat: factory/DEMO.md: No such file…; empty git config user.email (exit 1)"}
+      ]
+    },
+    {
+      "id": "C3", "trace": "scratchpad-001-archive-tasks-build/traces/implement-pr-1.jsonl",
+      "label": "minor_friction", "score": 0.6, "toolCalls": 143, "confidence": "medium",
+      "instances": [
+        {"id": "C3.1", "what": "swift test rewrites Scratchpad/Package.resolved (originHash) on every run; agent tacked git checkout onto ~6 commands", "evidence": "git checkout Scratchpad/Package.resolved", "calls": 1, "fixLocation": "repo"},
+        {"id": "C3.2", "what": "Icon source (Lucide) not available locally; agent wrote the SVGs by hand", "evidence": "ls ~/Library/Caches | grep -i lucide; find / -name \"archive-restore.svg\" found nothing", "calls": 2, "fixLocation": "repo"}
+      ],
+      "notCounted": [
+        {"id": "C3.n1", "what": "cd failures x4 ([94]–[97]): the shell kept the agent's own earlier cd between commands; mostly the agent's mistake", "evidence": "(eval):cd:1: no such file or directory: Scratchpad/Sources/ScratchpadFeatures"}
+      ]
+    },
+    {
+      "id": "C4", "trace": "playola-002-holding-categories-health-build/traces/implement-pr-1.jsonl",
+      "label": "major_friction", "score": 0.2, "toolCalls": 156, "confidence": "medium",
+      "instances": [
+        {"id": "C4.1", "what": "Test stack setup per worktree: reverse-engineered Compose project naming, setup-instance.sh 20000, sed of COMPOSE_PROJECT_NAME, polling", "evidence": "docker ps, lsof -iTCP, docker inspect playola-factory__001-…-server-1", "calls": 8, "fixLocation": "factory"},
+        {"id": "C4.2", "what": "Pre-commit hook cannot be installed in a worktree; ran hooks/pre-commit by hand", "evidence": "Error: This doesn't appear to be a git repository", "calls": 4, "fixLocation": "repo"},
+        {"id": "C4.3", "what": "Demo environment not wired up: had to source ~/factory/secrets.env and export CENTRAL_DB_CACHE itself; playwright-cli not found, borrowed from ux-evidence", "evidence": "playwright-cli not found", "calls": 5, "fixLocation": "factory"},
+        {"id": "C4.4", "what": "Stale data in the demo database (heardComputedThrough watermark months behind, every category unknown); refresh queued in container, polled to 120s timeout", "evidence": "sh: 1: ps: not found", "calls": 10, "fixLocation": "repo"},
+        {"id": "C4.5", "what": "Harness blocked an rm", "evidence": "Dangerous rm operation detected: 'evidence/*'", "calls": 1, "fixLocation": "factory"}
+      ],
+      "notCounted": [
+        {"id": "C4.n1", "what": "One flaky test unrelated to the agent's code needed 2 reruns: flakiness in the repo's tests, not the environment", "evidence": "supports pagination with limit and offset"}
+      ]
+    }
+  ]
+}
