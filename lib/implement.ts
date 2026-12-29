@@ -8,7 +8,7 @@ import { runGate } from './gate.ts'
 import { watchPr } from './review.ts'
 import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
 import { readApprovedPlan } from './readiness.ts'
-import type { Claim, Implementation, PrReport, PullRequest } from './store.ts'
+import type { Claim, GateReport, Implementation, PrReport, PullRequest } from './store.ts'
 import type { PlannedPr } from './types.ts'
 import { branchProblems, planIsIntact } from './workshop.ts'
 import type { Workshop } from './workshop.ts'
@@ -16,9 +16,12 @@ import type { Workshop } from './workshop.ts'
 export type PrBuildReport =
   | PrReport
   | { state: 'all PRs merged' }
-  | { state: 'stopped'; number: number; reason: string }
+  | { state: 'stopped'; number: number; reason: string; waitingOnOwner?: true }
 
 const MAX_ATTEMPTS = 3
+// Gate endings another run cannot get past on its own: the same code under the same reviewers ends the same way. The
+// PR waits for the owner's answer, which reaches the reviewers and the fixer through Answers.md, and then gates again.
+const GATE_STOPS: ReadonlySet<GateReport['state']> = new Set(['stopped at round limit', 'fix failed'])
 // The blocker an implementer reports when the demo env cannot run the feature it must record. Another attempt cannot
 // fix that without the owner, so the PR stops at once instead of retrying.
 export const DEMO_OFF = 'demo env does not enable this feature:'
@@ -80,26 +83,28 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
     world.store.record({ repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number, at: world.now(), type: 'pr opened' }, opened)
     return watchPr(pr, claim, opened, world, workshop)
   }
-  const gate = async (implemented: PrReport): Promise<PrReport> => {
-    const gated = { ...implemented, gate: await runGate(pr, claim, implemented, world, workshop) }
+  const answersIn = (report: PrReport) => answersHash(workshop.ownerAnswers(claim.design, report.worktree))
+  const gate = async (implemented: PrReport, answered = false): Promise<PrBuildReport> => {
+    const gated = { ...implemented, gate: await runGate(pr, claim, implemented, world, workshop, { answered, answersHash: answersIn(implemented) }) }
     world.store.savePrReport(claim.repo, gated)
-    return gated.gate.state === 'clean' ? openPr(gated) : gated
+    if (gated.gate.state === 'clean') return openPr(gated)
+    const question = ownerQuestion(gated)
+    return question ? ownerStop(gated, question) : gated
   }
   if (previous?.state === 'implemented') {
     if (previous.gate?.state === 'clean') return openPr(previous)
     if (!previous.gate || previous.gate.state === 'did not run') return gate(previous)
-    const open = [...previous.gate.problems, ...(previous.gate.rounds.at(-1)?.findings ?? []).map((finding) => `[${finding.severity}] ${finding.where}: ${finding.problem}`)]
-    return { state: 'stopped', number: pr.number, reason: `PR ${pr.number}'s review gate ended "${previous.gate.state}": ${open.join('; ')}. Its work is in ${previous.worktree}.` }
+    // A gate stopped before this field existed ran with the answers the implementer saw.
+    const answered = answersIn(previous) !== (previous.gate.answersHash !== undefined ? previous.gate.answersHash : (previous.answersHash ?? null))
+    return answered ? gate(previous, true) : ownerStop(previous, ownerQuestion(previous) ?? previous.gate.state)
   }
   let attempts = previous?.attempts ?? (previous ? 1 : 0)
-  const waitingOn = previous && ownerBlocker(previous)
-  if (previous && waitingOn) {
-    // A new answer grants a fresh run; the same answers (or none) leave the build waiting without spending an attempt.
-    if (answersHash(workshop.ownerAnswers(claim.design, previous.worktree)) === (previous.answersHash ?? null)) return ownerStop(previous, claim, waitingOn)
+  // A new answer grants a fresh run, even once the attempts ran out; the same answers (or none) leave the build
+  // waiting on the owner without spending an attempt.
+  const question = previous && ownerQuestion({ ...previous, attempts })
+  if (previous && question) {
+    if (answersIn(previous) === (previous.answersHash ?? null)) return ownerStop(previous, question)
     attempts = 0
-  }
-  if (previous && attempts >= MAX_ATTEMPTS) {
-    return { state: 'stopped', number: pr.number, reason: `PR ${pr.number} still needs attention after ${attempts} attempts: ${previous.problems.join('; ')}. Its work is in ${previous.worktree}.` }
   }
 
   ensureDiskSpace(world, claim)
@@ -175,8 +180,26 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   world.store.savePrReport(claim.repo, report)
   world.store.record({ ...event, at: world.now(), type: `pr ${report.state}` }, report)
   if (report.state === 'implemented') return gate(report)
-  const blocker = ownerBlocker(report)
-  return blocker ? ownerStop(report, claim, blocker) : report
+  const asked = ownerQuestion(report)
+  return asked ? ownerStop(report, asked) : report
+}
+
+// What the owner is asked when a PR cannot go on without them, or null when another run can still get it further.
+// One answer on marge (or a commit of the design's Answers.md on the PR's branch) is the reply to any of them.
+export function ownerQuestion(report: PrReport): string | null {
+  if (report.state === 'needs attention') {
+    const blocker = ownerBlocker(report)
+    if (blocker) return `Once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for ${report.branch}): ${blocker}`
+    if (report.attempts < MAX_ATTEMPTS) return null
+    return `Implementing it failed ${report.attempts} times. Answer on marge with what to change, and it is tried again: ${report.problems.join('; ')}`
+  }
+  const gate = report.gate
+  if (!gate || !GATE_STOPS.has(gate.state)) return null
+  const ask = 'Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on — and the gate runs again with your answer'
+  if (gate.state === 'fix failed') return `The review gate's fix pass stopped. ${ask}: ${gate.problems.join('; ')}`
+  const open = (gate.rounds.at(-1)?.findings ?? []).filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
+  const listed = open.map((finding) => `[${finding.severity}] ${finding.where}: ${finding.problem}`).join('; ')
+  return `The review gate is stuck after ${gate.rounds.length} rounds with ${open.length} blocking finding${open.length === 1 ? '' : 's'}. ${ask}: ${listed}`
 }
 
 export function ownerBlocker(report: PrReport): string | null {
@@ -191,8 +214,14 @@ export function answersHash(text: string | null): string | null {
   return text === null ? null : createHash('sha256').update(text).digest('hex')
 }
 
-function ownerStop(report: PrReport, claim: Claim, blocker: string): PrBuildReport {
-  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner (${blocker}). Once it is handled, answer on marge saying what was done (or commit factory/ready/${claim.design}/Answers.md on ${report.branch}); the next retry picks it up. Its work is in ${report.worktree}.` }
+function ownerStop(report: PrReport, question: string): PrBuildReport {
+  return { state: 'stopped', number: report.number, reason: `PR ${report.number} is waiting on the owner. ${question} Its work is in ${report.worktree}.`, waitingOnOwner: true }
+}
+
+// Whether a build's result waits on the owner's answer, so the watcher holds the repo until one arrives.
+export function waitsOnOwner(result: PrBuildReport): boolean {
+  if (result.state === 'stopped') return result.waitingOnOwner === true
+  return 'implementation' in result && ownerQuestion(result) !== null
 }
 
 // A stand-in report for a PR found already merged on GitHub with no local record, so the store treats it as done

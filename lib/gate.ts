@@ -33,7 +33,11 @@ async function twice<T>(run: () => Promise<{ findings: T[] }>): Promise<Pass<T>>
 const failure = (pass: string, round: number, { error, limited }: Failure) =>
   limited ? `The ${pass} hit the outside model's usage limit in round ${round} — try again after it resets: ${error}` : `The ${pass} failed twice in round ${round}: ${error}`
 
-export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, world: World, workshop: Workshop): Promise<GateReport> {
+// `answered` resumes a gate that stopped for the owner, who has since answered: the stopped round's findings are settled
+// again first, with the answer in hand, and then the gate has its full rounds again. Earlier rounds stay on the report.
+// A gate that did not run after such an answer keeps its rounds through the one that settled it, so the findings the
+// owner accepted stay on the report and in the PR description, and is not settled again.
+export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, world: World, workshop: Workshop, options: { answered?: boolean; answersHash?: string | null } = {}): Promise<GateReport> {
   const { worktree } = report
   const event = { repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number }
   const values = {
@@ -44,9 +48,11 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     branch: report.branch,
     no_delegation: renderPrompt('parts/no-delegation-outside', {}),
   }
-  const rounds: GateRound[] = []
+  const kept = report.gate?.rounds ?? []
+  const earlier = options.answered ? kept : kept.slice(0, kept.findLastIndex((round) => round.answered) + 1)
+  const rounds: GateRound[] = [...earlier]
   const end = (state: GateReport['state'], problems: string[] = []): GateReport => {
-    const gate = { state, rounds, problems }
+    const gate = { state, rounds, problems, answersHash: options.answersHash ?? null }
     world.store.record({ ...event, at: world.now(), type: `gate ${state}` }, { ...report, gate })
     return gate
   }
@@ -97,8 +103,53 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     return pass
   }
 
+  // Fixes one round's findings and says what stopped the fix, if anything.
+  const settle = async (current: GateRound, step: string, before: string, note = ''): Promise<{ problems: string[]; lines: { added: number; deleted: number } }> => {
+    const { findings } = current
+    const fix = await workshop.fix(
+      worktree,
+      renderPrompt('gate-fix', {
+        ...values,
+        findings: note + findings.map((finding) => `- **${finding.id}** [${finding.severity}] \`${finding.where}\`: ${finding.problem}`).join('\n'),
+      }),
+      `${step}-fix`,
+    )
+    const lines = workshop.linesChanged(worktree, before)
+    current.fix = { ...fix, ...lines }
+    const settled = new Set(fix.dispositions.map((disposition) => disposition.id))
+    for (const disposition of fix.dispositions) {
+      if (disposition.action !== 'declined') continue
+      const finding = findings.find((candidate) => candidate.id === disposition.id)
+      if (finding) noteDeclined(finding, disposition.reason)
+    }
+    const problems = [
+      ...fix.blockers.map((blocker) => `Blocked: ${blocker}`),
+      ...fix.checks.filter((check) => !check.passed).map((check) => `Check failed: ${check.command}`),
+      ...findings.filter((finding) => !settled.has(finding.id)).map((finding) => `Finding ${finding.id} was neither fixed nor declined.`),
+      ...branchProblems(workshop, worktree, claim.base, claim.design),
+    ]
+    return { problems, lines }
+  }
+
+  const first = earlier.length + 1
+  const stopped = options.answered ? earlier.at(-1) : undefined
+  if (stopped) {
+    ensureDiskSpace(world, claim)
+    const current: GateRound = { round: first, verdict: 'not clean', excessAudited: false, findings: stopped.findings, answered: true }
+    rounds.push(current)
+    const lastProblems = report.gate?.problems ?? []
+    const note = renderPrompt('parts/gate-answered', {
+      ...values,
+      stopped_problems: lastProblems.length === 0 ? '' : `\n\nThe last fix pass stopped on: ${lastProblems.join('; ')}`,
+    })
+    const { problems } = await settle(current, `gate-pr-${pr.number}-round-${first}`, workshop.head(worktree), `${note}\n\n`)
+    if (problems.length > 0) return end('fix failed', problems)
+  }
+
   let auditExcess = true
-  for (let round = 1; round <= MAX_ROUNDS; round++) {
+  const start = stopped ? first + 1 : first
+  const last = start + MAX_ROUNDS - 1
+  for (let round = start; round <= last; round++) {
     ensureDiskSpace(world, claim)
     const step = `gate-pr-${pr.number}-round-${round}`
     const before = workshop.head(worktree)
@@ -122,32 +173,11 @@ export async function runGate(pr: PlannedPr, claim: Claim, report: PrReport, wor
     const current: GateRound = { round, verdict: clean ? 'clean' : 'not clean', excessAudited: auditExcess, findings }
     rounds.push(current)
     if (findings.length === 0) return end('clean')
-    if (!clean && round === MAX_ROUNDS) return end('stopped at round limit')
+    if (!clean && round === last) return end('stopped at round limit')
 
-    const fix = await workshop.fix(
-      worktree,
-      renderPrompt('gate-fix', {
-        ...values,
-        findings: findings.map((finding) => `- **${finding.id}** [${finding.severity}] \`${finding.where}\`: ${finding.problem}`).join('\n'),
-      }),
-      `${step}-fix`,
-    )
-    const lines = workshop.linesChanged(worktree, before)
-    current.fix = { ...fix, ...lines }
-    const settled = new Set(fix.dispositions.map((disposition) => disposition.id))
-    for (const disposition of fix.dispositions) {
-      if (disposition.action !== 'declined') continue
-      const finding = findings.find((candidate) => candidate.id === disposition.id)
-      if (finding) noteDeclined(finding, disposition.reason)
-    }
-    const problems = [
-      ...fix.blockers.map((blocker) => `Blocked: ${blocker}`),
-      ...fix.checks.filter((check) => !check.passed).map((check) => `Check failed: ${check.command}`),
-      ...findings.filter((finding) => !settled.has(finding.id)).map((finding) => `Finding ${finding.id} was neither fixed nor declined.`),
-      ...branchProblems(workshop, worktree, claim.base, claim.design),
-    ]
+    const { problems, lines } = await settle(current, step, before)
     if (problems.length > 0) return end('fix failed', problems)
-    if (clean && (round === MAX_ROUNDS || lines.added + lines.deleted <= SMALL_FIX_LINES)) return end('clean')
+    if (clean && (round === last || lines.added + lines.deleted <= SMALL_FIX_LINES)) return end('clean')
     auditExcess = lines.added > lines.deleted
   }
   throw new Error('unreachable: the last round always ends the gate')

@@ -158,7 +158,7 @@ claimed has no entry), then one per design finished in the last 24 hours, newest
 | `.pr.position`, `.pr.total` | integers, `1 ≤ position ≤ total` | "PR 2 of 3" of the design's plan: the first PR not merged yet, or the last one. For a finished design both are the highest PR its events name (1 when they name none). |
 | `.pr.number`, `.pr.url` | integer and `https://` string, or both `null` | The GitHub pull request, once opened. Both `null` on a finished design. |
 | `.lastEventAt` | UTC time | This build's latest event, or when it was claimed if it has none. On a finished design, when it finished. |
-| `.ownerBlocker` | optional `{ "design", "pr" }` | Present only while the build is `needs_you` because its current PR is parked on an owner blocker; left out otherwise (including "Reviews answered"). `design` is the design folder's name (`^\d{3}-[A-Za-z0-9._-]{1,116}$`), `pr` the PR's number in the plan. It is what an owner answer is sent for; see "Owner answers". |
+| `.ownerBlocker` | optional `{ "design", "pr" }` | Present only while the build is `needs_you` because its current PR is parked on a question for the owner (an owner blocker, a stuck review gate, or attempts run out; see "Statuses"); left out otherwise (including "Reviews answered"). `design` is the design folder's name (`^\d{3}-[A-Za-z0-9._-]{1,116}$`), `pr` the PR's number in the plan. It is what an owner answer is sent for; see "Owner answers". |
 
 `snapshot.counts` adds up the designs across watched repos, read from each repo's checkout of its base branch:
 
@@ -175,8 +175,8 @@ The first that applies:
 | Status | When |
 |---|---|
 | `done` | The design finished in the last 24 hours. |
-| `needs_you` | The watcher paused the repo with exit code 2, no build is running on it, and the current PR needs attention with a blocker only the owner can clear (`needs owner:` or `demo env does not enable this feature:`); the reason says to answer on marge (or commit `Answers.md` on the PR's branch, in its worktree on the factory's machine), and the build carries `ownerBlocker`. |
-| `stopped` | The watcher paused the repo because its build exited non-zero, and no build is running on it now (a live process holding its `build.pid` lock, such as a `factory build` started by hand during the cooldown, means one is). |
+| `needs_you` | The watcher paused the repo with exit code 3 (waiting on the owner), no build is running on it, and the current PR is parked on a question only the owner can answer: it needs attention with a blocker (`needs owner:` or `demo env does not enable this feature:`), or its attempts ran out, or its review gate ended `stopped at round limit` or `fix failed`. The reason asks the question and says to answer on marge, and the build carries `ownerBlocker`. |
+| `stopped` | The watcher paused the repo because its build exited non-zero, and no build is running on it now (a live process holding its `build.pid` lock, such as a `factory build` started by hand during the cooldown, means one is). The reason says it is tried again after the 30-minute cooldown, and the first problem the PR's report names. |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention` and `git push failed`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more, and the build has not written to any of its agent traces in the last five minutes (a long phase such as implementing emits no event but keeps writing its trace, so that still counts as running). |
 | `running` | Anything else. |
@@ -279,15 +279,16 @@ already stored. The factory keeps answers for 7 days.
 
 ## Owner answers
 
-A build parked on an owner blocker carries `ownerBlocker` (see "Snapshot"). The owner's answer to it comes back in a
+A build parked on a question for the owner carries `ownerBlocker` (see "Snapshot"). The owner's answer to it comes back in a
 `200`'s `ownerAnswers`, each `{ "id", "runId", "design", "pr", "text", "author": { "name", "email" }, "sentAt" }`
 (`id` and `runId` UUIDs, `pr` a whole number of at least 1, `text` 1–16,000 characters, `author.name` 1–100 and
 `author.email` 1–200, `sentAt` a UTC time). List an answer on every reply until its result arrives or it is 15 minutes
 old. The factory logs and ignores an answer it does not understand. `lib/ownerAnswers.ts` is how an answer is handled.
 
-The factory takes an answer only when that run's repo is paused with exit code 2, its claim is for that `design`, the
-first PR not merged is `pr` and needs attention with an owner blocker and its worktree is there. While a build is
-running on that same blocker (the watcher has un-paused the repo to retry it, or a build holds its lock) the answer is
+The factory takes an answer only when that run's repo is paused with exit code 3, its claim is for that `design`, the
+first PR not merged is `pr` and is parked on a question for the owner (see `needs_you` under "Statuses") and its
+worktree is there. While a build is running on that same question (the watcher has un-paused the repo to check it, or a
+build holds its lock) the answer is
 reported as nothing and taken when it is sent again, since that build may stop on the blocker again.
 It then appends to `factory/ready/<design>/Answers.md` on that PR's own branch (never the base branch):
 

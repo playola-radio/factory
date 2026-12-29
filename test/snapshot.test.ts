@@ -114,23 +114,37 @@ test('a repo the watcher paused is stopped, with the exit code and the first pro
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1), event('pr waiting on owner', '2026-11-21T18:31:00.000Z', 1)]
   const stuck = report(1, { state: 'needs attention', problems: ['Check failed: npm test', 'Blocked: no access'] })
   const [build] = snapshot([watched({ exitCode: 2 }, { 1: stuck })], events, NOW).builds
-  assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; paused, will retry automatically. Check failed: npm test'])
+  assert.deepEqual([build.status, build.reason], ['stopped', 'factory build exited 2; it tries again in 30 min. Check failed: npm test'])
 })
 
 test('an owner blocker on a paused repo needs you, pointing at marge or the PR branch, never the base; other exits stay stopped', () => {
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
   const blocked = report(1, { state: 'needs attention', problems: ['Blocked: x'], implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
-  const [needs] = snapshot([watched({ exitCode: 2 }, { 1: blocked })], events, NOW).builds
+  const [needs] = snapshot([watched({ exitCode: 3 }, { 1: blocked })], events, NOW).builds
   assert.deepEqual([needs.status, needs.currentStage, needs.reason], ['needs_you', 0, `Needs you — once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for b1): needs owner: the voice model file`])
   assert.deepEqual(needs.ownerBlocker, { design: CLAIM.design, pr: 1 })
-  const [stopped] = snapshot([watched({ exitCode: 1 }, { 1: blocked })], events, NOW).builds
-  assert.equal(stopped.status, 'stopped')
-  assert.equal('ownerBlocker' in stopped, false)
+  for (const exitCode of [1, 2]) {
+    const [stopped] = snapshot([watched({ exitCode }, { 1: blocked })], events, NOW).builds
+    assert.equal(stopped.status, 'stopped')
+    assert.equal('ownerBlocker' in stopped, false)
+  }
+})
+
+test('a gate stopped at its round limit needs you, asks how to go on, and can be answered on marge', () => {
+  const events = [event('gate stopped at round limit', '2026-11-21T18:30:00.000Z', 1)]
+  const finding = (severity: 'P1' | 'P3', where: string) => ({ id: 'B1', severity, where, problem: 'a link slips past the filter' })
+  const rounds = [1, 2, 3].map((round) => ({ round, verdict: 'not clean' as const, excessAudited: true, findings: [finding('P1', 'links.py:90'), finding('P3', 'links.py:50')] }))
+  const stuck = report(1, { gate: { state: 'stopped at round limit', rounds, problems: [] } })
+  const [build] = snapshot([watched({ exitCode: 3 }, { 1: stuck })], events, NOW).builds
+  assert.equal(build.status, 'needs_you')
+  assert.equal(build.currentStage, 1)
+  assert.match(build.reason, /^Needs you — the review gate is stuck after 3 rounds with 1 blocking finding\. Answer on marge with how to go on — ship it as is, take a different approach, or say what to focus on — and the gate runs again with your answer: \[P1\] links\.py:90: a link slips/)
+  assert.deepEqual(build.ownerBlocker, { design: CLAIM.design, pr: 1 })
 })
 
 test('the owner blocker names the current PR of the plan', () => {
   const blocked = report(2, { state: 'needs attention', implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: a key'] } })
-  const [build] = snapshot([watched({ exitCode: 2 }, { 1: MERGED_1, 2: blocked })], [], NOW).builds
+  const [build] = snapshot([watched({ exitCode: 3 }, { 1: MERGED_1, 2: blocked })], [], NOW).builds
   assert.deepEqual(build.ownerBlocker, { design: CLAIM.design, pr: 2 })
 })
 
@@ -150,7 +164,7 @@ test('a build running on a paused repo shows its stage, not the exit that paused
 test('a build running on a paused repo is not held as needing you by the owner blocker it is answering', () => {
   const events = [event('pr needs attention', '2026-11-21T18:30:00.000Z', 1)]
   const blocked = report(1, { state: 'needs attention', implementation: { status: 'blocked', summary: '', checks: [], blockers: ['needs owner: the voice model file'] } })
-  assert.equal(snapshot([watched({ exitCode: 2, building: true }, { 1: blocked })], events, NOW).builds[0].status, 'running')
+  assert.equal(snapshot([watched({ exitCode: 3, building: true }, { 1: blocked })], events, NOW).builds[0].status, 'running')
 })
 
 test('a paused repo whose report moved on but has no build running is still stopped', () => {

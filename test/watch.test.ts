@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { COOLDOWN_MS, loadWatchConfig, realWatchEffects, spawnTree, watch } from '../lib/watch.ts'
+import { COOLDOWN_MS, loadWatchConfig, OWNER_RECHECK_MS, realWatchEffects, spawnTree, WAITING_ON_OWNER_EXIT, watch } from '../lib/watch.ts'
 import type { BuildHandle, Paused, RepoConfig, WatchEffects } from '../lib/watch.ts'
 
 const anyGit = () => true
@@ -147,6 +147,21 @@ test('rebuilds a repo once the cooldown has elapsed', async () => {
   const starts: string[] = []
   await drive({ repos: [{ path: '/a', base: 'develop' }], startBuild: (repo) => { starts.push(repo.path); return exits(2) }, passes: 4, paused, tickMs: COOLDOWN_MS + 1 })
   assert.ok(starts.length >= 2, `expected a rebuild after cooldown, got ${starts.length} starts`)
+})
+
+test('a repo waiting on the owner is held past the cooldown, for their answer to un-pause it', async () => {
+  const paused = new Map() as Paused
+  const starts: string[] = []
+  await drive({ repos: [{ path: '/a', base: 'develop' }], startBuild: (repo) => { starts.push(repo.path); return exits(WAITING_ON_OWNER_EXIT) }, passes: 4, paused, tickMs: COOLDOWN_MS + 1 })
+  assert.equal(starts.length, 1)
+  assert.equal(paused.get('/a')?.code, WAITING_ON_OWNER_EXIT)
+})
+
+test('a repo waiting on the owner is checked again after the long fallback, for an answer committed by hand', async () => {
+  const paused = new Map() as Paused
+  const starts: string[] = []
+  await drive({ repos: [{ path: '/a', base: 'develop' }], startBuild: (repo) => { starts.push(repo.path); return exits(WAITING_ON_OWNER_EXIT) }, passes: 4, paused, tickMs: OWNER_RECHECK_MS + 1 })
+  assert.ok(starts.length >= 2, `expected a check after the fallback, got ${starts.length} starts`)
 })
 
 test('a wake cuts the poll sleep short, so an un-paused repo builds at once', async () => {

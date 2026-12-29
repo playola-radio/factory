@@ -110,7 +110,13 @@ A review round posts an outcome again only when the recorded evidence changed.
 
 When the implementer needs something only you can supply (a file that exists only on your laptop, a value, a decision, an out-of-band setting), it finishes the rest and reports a blocker starting with `needs owner:`.
 A demo env that cannot turn the feature on is handled the same way (see "Demo environment").
-The factory stops retrying that PR, and the report server shows the build as `needs_you` with what is needed.
+The factory also stops and asks you when another run on its own cannot get further:
+
+- the review gate is stuck after its rounds with a `P0`/`P1` finding still open, or its fix pass stopped (a failing check, a finding left unsettled). Answer with how to go on: ship it as is (the open findings are accepted), a different approach to take, or what to focus on. The gate then runs again: the stopped round's findings are fixed or declined with your answer in hand, then the gate gets its full rounds again.
+- implementing the PR failed three times. Answer with what to change.
+
+The factory stops retrying that PR, `factory build` exits 3, and the report server shows the build as `needs_you` with what is needed.
+The watcher holds a repo in that state until you answer, rather than retrying it every 30 minutes; it still checks it every 6 hours, for an answer committed by hand.
 
 To answer, type it into the answer box on the build's page on marge.
 The factory picks it up on its next sync (within about a minute while `factory watch` runs), adds it as a dated section to `factory/ready/<design>/Answers.md` on that PR's own branch, commits only that file (authored by you), pushes the branch and retries the build at once.
@@ -169,8 +175,9 @@ floor is free, it refuses with a plain message saying how much is free and how m
 The floor is 20 GB by default. Override it with `FACTORY_MIN_FREE_GB`, a number of binary gigabytes (1024³
 bytes), e.g. `FACTORY_MIN_FREE_GB=40 factory build <repo-path> --base <branch>`.
 
-Under `factory watch`, a non-zero exit pauses that repo until the watcher restarts, so a low-disk refusal
-pauses the repo: free up space, then restart the watcher.
+Under `factory watch`, a non-zero exit pauses that repo for 30 minutes before it is built again (exit 3, waiting on
+your answer, holds it until you answer; see "When a build needs you"), so a low-disk refusal pauses the repo: free up
+space, and the next try after the pause goes on.
 
 ## Run metrics
 
