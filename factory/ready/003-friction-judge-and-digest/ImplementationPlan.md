@@ -34,7 +34,7 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
   - It exports `compactPr(files: string[], home: string): Promise<string>`. `files` are the step traces in lifecycle order, and it returns the text.
     - The worktree is the `cwd` of each file's first `system`/`init` line. When there is none, no worktree is rewritten.
     - The worktree is replaced before `home`, since it sits under it, and an empty path is never replaced.
-    - It reads each file with `readline` over `fs.createReadStream`. For each line it parses only `message.content`, `parent_tool_use_id`, `type`, `subtype`, `status`, `summary` and `structured_output`, never `tool_use_result`.
+    - It reads each file with `readline` over `fs.createReadStream`. For each line it parses only `message.content`, `parent_tool_use_id`, `type`, `subtype`, `cwd`, `status`, `summary` and `structured_output`, never `tool_use_result`.
     - A line that is not JSON is skipped.
     - An attempt marker reads `structured_output?.status ?? subtype ?? 'unknown'` and `structured_output?.blockers ?? []`. The gate-fix and review answers have `blockers` but no `status`.
     - Cleaning runs in this order: strip ANSI codes, then the 2% binary check, then remove NULs and lone surrogates.
@@ -48,7 +48,6 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     - `MAX_BYTES = 240 * 1024`, with `HEAD_BYTES = 80 * 1024` and `TAIL_BYTES = 160 * 1024`;
     - `ERROR_LINE`.
   - Lines print in the formats decision 2 gives. Calibration's prototype output for one run looked like this:
-
     ```text
     === implement-pr-1.jsonl ===
     [12] Bash: make demo-env
@@ -61,7 +60,6 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     (background task completed: xcodebuild test …)
     === attempt ended: status=blocked blockers=["needs owner: …"] ===
     ```
-
     Subagent calls and results are indented two spaces and tagged `(sub)` after the number.
 - New `lib/score.ts`:
   - **Constants:**
@@ -190,6 +188,10 @@ Each score lands in `$FACTORY_HOME/scores.jsonl` and reaches Marge as a `pr_scor
     - with a fake `outside-voice` script on `PATH` that records its argv, `$(pwd)` and `OUTSIDE_VOICE_PROVIDER` and then sleeps, at a 50 ms poll, a `buildRunning` that turns true kills the script's process group within one poll, and the scratch folder is gone afterwards;
     - with a fake that writes an answer and a log row whose `dir` is its own `$(pwd)`, `grader` reads `antigravity/<model>`. That catches a scratch path left unresolved under macOS's linked temp folder.
   - Version pin: the SHA-256 of `prompts/score-env-friction.md` plus `schemas/score-env-friction.json` equals the value recorded in the test for `SCORER_VERSION` `1`, and the compactor constants equal decision 2's values. The failure message says to recalibrate and bump the version.
+- `test/score.test.ts`, the command, spawning `node bin/factory.ts score` against a temporary `FACTORY_HOME` with no model call:
+  - `--replay --version 2` exits 1 with the whole-number message;
+  - `--replay` alone exits 1 with `--replay needs --version`;
+  - with a live pid in `worktrees/<repo>/build.pid` and a fake `outside-voice` on `PATH` that records being run, it exits 0 and the fake was never run.
 - `test/snapshot.test.ts`: a `pr scored` event for PR 1, recorded after PR 2's last event, leaves PR 2's stage and `lastEventAt` unchanged, and PR 2 still reads `no_progress` once quiet for over an hour. A finished design with a later `pr scored` stays `done` with its `design finished` time.
 - `test/sync.test.ts`: a `pr scored` event with an artifact is sent with `kind: 'pr_score'` and the body unchanged.
 - `test/store.test.ts`: `record` with a `PrScore` saves it as the event's artifact.
@@ -244,7 +246,7 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
     - then the sections `Summary`, `Incidents`, `Known friction` and `Candidate signatures to promote by PR`.
     - Columns are laid out with the `table` helper from `lib/metrics.ts`, exported for this.
     - An empty candidate list prints `  none`. Evidence lines are indented under their candidate as `    "<evidence>" (<repo> <design> PR <n>)`.
-- `bin/factory.ts`: `digest` with `--days` (positive whole number, default 30) and `--version`, plus `--config`.
+- `bin/factory.ts`: `digest` with `--days` (positive whole number, default 30) and `--version` (when given, it must match `^[a-z0-9][a-z0-9._-]{0,31}$`, else exit 1 naming `--version`), plus `--config`.
   - The window is `reportWindow({ since: <today − (days − 1)> }, now)`, reusing phase 1's code.
   - It builds the sources as `metrics()` does and prints the rendering. A bad `--days` exits 1 naming it. Add the usage line.
 - New `deploy/com.playola.factory-score.plist.template` and `deploy/run-score.sh`, as `ApiContract.md` says. `run-score.sh` follows `run-metrics.sh`, but sources only `$FACTORY_HOME/env`.
@@ -267,7 +269,7 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
   - Coverage prints `Scored 2 of 3`, and the version `1` digest never counts the `1-rc1` line.
   - The known row with regex hits only shows 0 tool calls and its phase 1 counts.
   - A candidate seen in 2 designs is marked `[2+ designs]` and listed above a candidate with fewer tool calls lost.
-  - Each candidate shows at most 2 evidence lines, the costliest first, each with its PR.
+  - On a second fixture, a candidate hit in 3 scored PRs at version `1`, with 3 different `toolCallsLost`, shows only the 2 costliest evidence lines, costliest first, each with its PR.
   - A tie on `fixLocation` resolves to `factory`.
   - With no candidates, the section prints `none`.
   - A PR first started outside `--days` is counted nowhere.
@@ -275,7 +277,7 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
   - The command, run as `test/metrics.test.ts` runs `factory metrics`:
     - `factory digest --days 30` prints the first line and the four section headings;
     - `--version 1-rc1` prints that version in the first line;
-    - `--days 0` exits 1 naming `--days`.
+    - `--days 0` exits 1 naming `--days`, and `--version Bad/Version` exits 1 naming `--version`.
 - `test/deploy.test.ts`:
   - `com.playola.factory-score` joins the test's `LABELS`, so the existing plist checks cover it;
   - the score plist renders with the paths substituted, `Hour` 2 and `Minute` 0, no `Weekday`, `RunAtLoad`, `KeepAlive` or `StartInterval`, `run-score.sh` as its program and `score.log` as both logs;
@@ -293,3 +295,5 @@ Once the owner installs `com.playola.factory-score`, new PRs are graded every ni
 
 - 8. `factory digest --days 30` prints the scored coverage, the judge's pass counts, phase 1's incidents, the known-friction ranking and the candidate signatures, each candidate with verbatim evidence and its PR. `--version 1-rc1` reads only that version's lines.
 - 10. `FACTORY_HOME="$HOME/factory" deploy/install-launchd.sh com.playola.factory-score` loads only that job: `launchctl list` shows `com.playola.factory-watch` with its pid unchanged and no `com.playola.factory-metrics`, and after its first night `score.log` lists at most 10 PRs.
+
+<!-- factory: finished plan for design 02a564f1fd75b3a7ad234a274bff7f12b2972c4a41b35bc02e17904bc6cc772a, plan b63cb93cab4ddc0f58a4927a6133983f5b7d8d8a7ea7b31161bdc50c4fe24f80. Any edit to this file or the design undoes it; run "factory finalize" again. -->
