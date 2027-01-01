@@ -75,6 +75,7 @@ keeps refusing one event gets nothing after it.
       { "key": "needs_you", "label": "Needs you", "shortLabel": "You", "role": "attention" },
       { "key": "stopped", "label": "Stopped", "shortLabel": "Stopped", "role": "failure" },
       { "key": "no_progress", "label": "No progress", "shortLabel": "Quiet", "role": "quiet" },
+      { "key": "waiting_for_greptile", "label": "Waiting for Greptile", "shortLabel": "Greptile", "role": "active" },
       { "key": "running", "label": "Running", "shortLabel": "Running", "role": "active" },
       { "key": "done", "label": "Done", "shortLabel": "Done", "role": "complete" }
     ]
@@ -182,6 +183,7 @@ The first that applies:
 | `stopped` | The watcher paused the repo because its build exited non-zero, and no build is running on it now (a live process holding its `build.pid` lock, such as a `factory build` started by hand during the cooldown, means one is). The reason says it is tried again after the 30-minute cooldown, and the first problem the PR's report names. |
 | `needs_you` | The current PR's latest event, leaving out `pr needs attention` and `git push failed`, is `pr waiting on owner`. |
 | `no_progress` | No event for an hour or more, and the build has not written to any of its agent traces in the last five minutes (a long phase such as implementing emits no event but keeps writing its trace, so that still counts as running). |
+| `waiting_for_greptile` | The current PR's latest event, leaving out the same two, is `pr waiting on review bot`: nothing is left to answer, but the review bot has not yet reviewed the head (a new PR's first review, or a push the factory asked it to re-review), and its review may bring another round. The factory waits up to 10 polls (about 20 minutes) before it gives the PR to the owner anyway. Comes after `no_progress`: once the bot's check is running the factory waits on it like any pending check, so a check stalled for an hour reads as `no_progress`. |
 | `running` | Anything else. |
 
 ### Events: what happened
@@ -206,7 +208,7 @@ Types today:
 - Implementing a PR: `pr started`, `pr implemented`, `pr needs attention`.
 - The review gate: `gate started`, `gate pass cached`, `gate clean`, `gate stopped at round limit`,
   `gate did not run`, `gate fix failed`.
-- The pull request: `pr opened`, `review started`, `review round`, `pr waiting on owner`, `pr merged`, `pr closed`,
+- The pull request: `pr opened`, `review started`, `review round`, `pr waiting on review bot`, `pr waiting on owner`, `pr merged`, `pr closed`,
   `git push failed`, `pr scored`. A `pr scored` is not a build stage: it carries the PR's grade for environment friction
   and can arrive long after the PR merged, so do not let it change what a build's state shows.
 - The factory's weekly report: `metrics report`. It is not a build, so do not show it as one: its `repo` is the

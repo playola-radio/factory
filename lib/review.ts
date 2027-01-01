@@ -10,6 +10,9 @@ import type { ReviewItem, Workshop } from './workshop.ts'
 
 const MAX_BOT_ROUNDS = 3
 const RE_REVIEW_BELOW = 4
+// How many polls (2 min each) to wait for the review bot to review a new head before handing the PR to the owner
+// anyway. Bounds the wait when the bot is down, not installed, or skips that push.
+export const MAX_BOT_WAIT_POLLS = 10
 
 // Stays with one open PR until it is merged or closed: fixes or answers what reviewers say, and merges once the owner approves.
 export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, world: World, workshop: Workshop): Promise<PrReport> {
@@ -53,6 +56,9 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     return labelled.map(({ label, item }) => ({ label, item, reply: wave.replies.find((candidate) => candidate.id === label) }))
   }
   let toldOwner = false
+  // Heads this process asked the review bot to look at, and the head it is waiting on with how many polls so far.
+  const reReviewRequested = new Set<string>()
+  let botWait: { head: string; polls: number } | null = null
 
   for (;;) {
     const github = workshop.pullRequestState(number)
@@ -112,6 +118,19 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
         workshop.discardWorktree(worktree, branch, claim.base)
         return end('merged')
       }
+      // A review the bot will post for this head may bring more to fix, so the owner is not told yet. The bot is
+      // expected on a PR it has never scored (its first review) and on a head the factory asked it to re-review.
+      const botExpected = github.reviewBotPending && botsToo && (github.reviewBotScore === null || reReviewRequested.has(github.head))
+      if (botExpected && (botWait?.head !== github.head || botWait.polls < MAX_BOT_WAIT_POLLS)) {
+        if (botWait?.head !== github.head) {
+          botWait = { head: github.head, polls: 0 }
+          record('pr waiting on review bot')
+        }
+        botWait.polls += 1
+        toldOwner = false
+        await workshop.wait()
+        continue
+      }
       if (!toldOwner) record('pr waiting on owner')
       toldOwner = true
       await workshop.wait()
@@ -147,7 +166,10 @@ export async function watchPr(pr: PlannedPr, claim: Claim, report: PrReport, wor
     // A non-null score means the repo has a review bot (so requestReview has something to ask). Re-request when the
     // score is below the bar (to lift it) or — with auto-merge on — whenever the push moved the head, so the new head
     // gets a fresh bot verdict rather than carrying a stale score the gate's reviewBotReviewedHead would reject forever.
-    if (pushed && github.reviewBotScore !== null && (github.reviewBotScore < RE_REVIEW_BELOW || workshop.autoMergeEnabled())) workshop.requestReview(number)
+    if (pushed && github.reviewBotScore !== null && (github.reviewBotScore < RE_REVIEW_BELOW || workshop.autoMergeEnabled())) {
+      workshop.requestReview(number)
+      reReviewRequested.add(workshop.head(worktree))
+    }
     review = { ...review, answered: [...review.answered, ...items.filter((item) => item.kind === 'comment').map((item) => item.id)] }
     record('review round', save())
     // After pushing a fix, give GitHub a tick before the next poll so checks (and any re-review) can register —

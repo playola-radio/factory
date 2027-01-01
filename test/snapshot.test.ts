@@ -34,11 +34,12 @@ function watched(extra: Partial<WatchedRepo> = {}, reports: Record<number, PrRep
 const MERGED_1 = report(1, { pullRequest: { number: 811, url: 'https://github.com/playola-radio/playola/pull/811' }, review: { state: 'merged', rounds: [], answered: [], problems: [] } })
 const OPEN_2 = report(2, { pullRequest: { number: 812, url: 'https://github.com/playola-radio/playola/pull/812' } })
 
-test('the status list is the five statuses in the order the page sorts them', () => {
+test('the status list is the six statuses in the order the page sorts them', () => {
   assert.deepEqual(CATALOG.statuses.map((status) => [status.key, status.label, status.shortLabel, status.role]), [
     ['needs_you', 'Needs you', 'You', 'attention'],
     ['stopped', 'Stopped', 'Stopped', 'failure'],
     ['no_progress', 'No progress', 'Quiet', 'quiet'],
+    ['waiting_for_greptile', 'Waiting for Greptile', 'Greptile', 'active'],
     ['running', 'Running', 'Running', 'active'],
     ['done', 'Done', 'Done', 'complete'],
   ])
@@ -72,6 +73,18 @@ test('a PR whose reviews are all answered needs the owner', () => {
   const events = [event('pr merged', '2026-11-21T18:10:00.000Z', 1), event('pr waiting on owner', '2026-11-21T18:34:04.801Z', 2)]
   const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds
   assert.deepEqual([build.status, build.currentStage, build.reason], ['needs_you', 4, 'Reviews answered. Ready for you to merge.'])
+})
+
+test('a PR waiting for the review bot to review its latest push reads Waiting for Greptile, not Needs you', () => {
+  const events = [event('review round', '2026-11-21T18:30:00.000Z', 2), event('pr waiting on review bot', '2026-11-21T18:32:00.000Z', 2)]
+  const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds
+  assert.deepEqual([build.status, build.currentStage, build.reason], ['waiting_for_greptile', 3, 'Waiting for Greptile to review the latest push.'])
+})
+
+test("a review bot whose check stalls for over an hour shows no progress, not Waiting for Greptile forever", () => {
+  const events = [event('review round', '2026-11-21T17:20:00.000Z', 2), event('pr waiting on review bot', '2026-11-21T17:22:00.000Z', 2)]
+  const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds
+  assert.deepEqual([build.status, build.currentStage], ['no_progress', 3])
 })
 
 test('a PR the bot starts reviewing again no longer needs the owner', () => {
