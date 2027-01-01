@@ -62,6 +62,9 @@ export interface PullRequestState {
   // Whether the review bot has a finished, passing check on the exact head commit — i.e. its score is the verdict on
   // what would merge, not a stale score from an earlier push. Auto-merge requires it; always false with no review bot.
   reviewBotReviewedHead: boolean
+  // The repo has a review bot with no finished check on the head commit: its review of this push has not come in yet
+  // (a bot check still running also makes `checks` pending). Always false with no review bot.
+  reviewBotPending: boolean
   // Any human (not just the approver) has a CHANGES_REQUESTED review outstanding. Auto-merge refuses.
   humanChangesRequested: boolean
   items: ReviewItem[]
@@ -416,6 +419,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
       // statusCheckRollup is the head commit's), proving the score is the verdict on what would merge, not a stale one.
       // A SKIPPED check is not a completed review, so only SUCCESS/NEUTRAL count — not the full pass-allowlist.
       const reviewBotReviewedHead = !!bot && checks.some((check) => bot.isItsCheck(checkName(check)) && ['SUCCESS', 'NEUTRAL'].includes(check.conclusion ?? ''))
+      const reviewBotPending = !!bot && !checks.some((check) => bot.isItsCheck(checkName(check)) && !checkPending(check))
       // Any human (not the bot) with changes requested holds the PR, even a non-approver or the owner's second account.
       const humanChangesRequested = pr.reviews.nodes.some((review: any) => review.state === 'CHANGES_REQUESTED' && !isBot(review))
       const threads: ReviewItem[] = pr.reviewThreads.nodes
@@ -453,6 +457,7 @@ export function realWorkshop(repo: string, repoId: string, worktreesDir: string,
         failedChecks,
         reviewBotScore: bot && botComment ? bot.score(botComment.body) : null,
         reviewBotReviewedHead,
+        reviewBotPending,
         humanChangesRequested,
         items: [...threads, ...comments],
         ownerEngaged,

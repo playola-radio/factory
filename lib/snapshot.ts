@@ -50,6 +50,7 @@ export const CATALOG = {
     { key: 'needs_you', label: 'Needs you', shortLabel: 'You', role: 'attention' },
     { key: 'stopped', label: 'Stopped', shortLabel: 'Stopped', role: 'failure' },
     { key: 'no_progress', label: 'No progress', shortLabel: 'Quiet', role: 'quiet' },
+    { key: 'waiting_for_greptile', label: 'Waiting for Greptile', shortLabel: 'Greptile', role: 'active' },
     { key: 'running', label: 'Running', shortLabel: 'Running', role: 'active' },
     { key: 'done', label: 'Done', shortLabel: 'Done', role: 'complete' },
   ],
@@ -75,7 +76,7 @@ function writeUp(report: PrReport, question: string): string {
 function stageAfter(type: FactoryEvent['type'] | undefined): number {
   if (type === 'pr implemented' || type?.startsWith('gate ')) return 1
   if (type === 'pr opened') return 2
-  if (type === 'review started' || type === 'review round' || type === 'pr closed') return 3
+  if (type === 'review started' || type === 'review round' || type === 'pr waiting on review bot' || type === 'pr closed') return 3
   if (type === 'pr waiting on owner' || type === 'pr merged') return 4
   return 0
 }
@@ -118,6 +119,8 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
       ? ['stopped', `factory build exited ${exitCode}; it tries again in ${COOLDOWN_MS / 60_000} min. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
+        : latest?.type === 'pr waiting on review bot'
+        ? ['waiting_for_greptile', 'Waiting for Greptile to review the latest push.']
         : quietFor >= QUIET_MS && !working
           ? ['no_progress', `${DOING[stage]}. Nothing new for ${hoursAndMinutes(quietFor)}.`]
           : ['running', `${DOING[stage]}.`]

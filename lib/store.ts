@@ -37,6 +37,7 @@ export interface FactoryEvent {
     | 'pr opened'
     | 'review started'
     | 'review round'
+    | 'pr waiting on review bot'
     | 'pr waiting on owner'
     | 'git push failed'
     | 'metrics report'

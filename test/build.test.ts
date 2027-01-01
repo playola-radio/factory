@@ -9,7 +9,7 @@ import { abandon, acquireLock, finish, lockHeld, LowDiskError, repoIdFromRemote,
 import type { World } from '../lib/build.ts'
 import { readDesign } from '../lib/design.ts'
 import { runGate } from '../lib/gate.ts'
-import { watchPr } from '../lib/review.ts'
+import { MAX_BOT_WAIT_POLLS, watchPr } from '../lib/review.ts'
 import { recordApprovedPlan } from '../lib/readiness.ts'
 import { answersHash, buildDesign, buildNextPr, DEMO_OFF, NEEDS_OWNER, ownerBlocker, pullRequestTitle, recordingPushFailures, waitsOnOwner } from '../lib/implement.ts'
 import { DEFAULT_MODEL } from '../lib/agents.ts'
@@ -356,6 +356,17 @@ test("reviewBotReviewedHead is true only when the bot's own check has finished a
   assert.equal(stateOf(greptileCheck('SUCCESS'), NO_BOT).reviewBotReviewedHead, false) // repo has no bot
 })
 
+test('reviewBotPending is true until the bot has a finished check on the head', { concurrency: false }, () => {
+  const greptileCheck = (conclusion: string | null, status = 'COMPLETED') => ({
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ name: 'Greptile Review', status, conclusion }] } } } }] },
+  })
+  assert.equal(stateOf({}).reviewBotPending, true) // the bot's check has not appeared on the head yet
+  assert.equal(stateOf(greptileCheck(null, 'IN_PROGRESS')).reviewBotPending, true)
+  assert.equal(stateOf(greptileCheck('SUCCESS')).reviewBotPending, false)
+  assert.equal(stateOf(greptileCheck('SKIPPED')).reviewBotPending, false) // finished without a review: none is coming
+  assert.equal(stateOf({}, NO_BOT).reviewBotPending, false) // repo has no bot
+})
+
 test('a completed check with no conclusion counts as failed, not passed (constraint 8 allowlist)', { concurrency: false }, () => {
   const { checks, failedChecks } = stateOf({
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ name: 'mystery', status: 'COMPLETED', conclusion: null }] } } } }] },
@@ -683,7 +694,7 @@ async function buildPr(options: { result?: Implementation; uncommitted?: string[
       if (options.publish) return options.publish(worktree, number, changesScreens)
       return evidence.shift() ?? null
     },
-    pullRequestState: () => ({ state: 'open', head, base: started.claim.base, baseOid: 'base-sha', approved: false, conflicts: false, mergeKnown: true, draft: false, checks: 'passed', failedChecks: [], reviewBotScore: null, reviewBotReviewedHead: true, humanChangesRequested: false, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
+    pullRequestState: () => ({ state: 'open', head, base: started.claim.base, baseOid: 'base-sha', approved: false, conflicts: false, mergeKnown: true, draft: false, checks: 'passed', failedChecks: [], reviewBotScore: null, reviewBotReviewedHead: true, reviewBotPending: false, humanChangesRequested: false, items: [], ownerEngaged: false, ...(github.length > 1 ? github.shift() : github[0]) }),
     answerReview: async (_worktree, prompt) => {
       reviewPrompts.push(prompt)
       const action = options.answerAction ?? 'fixed'
@@ -1293,6 +1304,44 @@ test("a merged PR's worktree is discarded only after the owner's open question i
 test("answering the owner's question after a merge is marked as work, so the PR no longer reads as waiting on the owner", async () => {
   const { events } = await buildPr({ github: [{}, { approved: true, items: [OWNER_THREAD] }], answerAction: 'answered' })
   assert.deepEqual(events().slice(-3), ['pr waiting on owner', 'review started', 'pr merged'])
+})
+
+// After the factory pushes a fix and asks the review bot to look again, the bot's check has not appeared on the new head
+// yet, so checks read as passed with nothing to answer. That is not the owner's turn: the bot's review may bring more.
+const BOT_PENDING = { reviewBotScore: 2, reviewBotPending: true, reviewBotReviewedHead: false }
+
+test('after a pushed fix the PR waits for the review bot before telling the owner', async () => {
+  const { events, did } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 2 }, BOT_PENDING, BOT_PENDING, { reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.equal(did.reReviews, 1)
+  assert.deepEqual(events().slice(-4), ['review round', 'pr waiting on review bot', 'pr waiting on owner', 'pr closed'])
+})
+
+test("the review bot's findings on the new head start another round without the owner being told", async () => {
+  const { events } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 2 }, BOT_PENDING, { items: [{ ...BOT_THREAD, id: 'T9' }], reviewBotScore: 3 }, { reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.deepEqual(events().slice(-7), ['review started', 'review round', 'pr waiting on review bot', 'review started', 'review round', 'pr waiting on owner', 'pr closed'])
+})
+
+test('a new PR waits for the review bot\'s first review', async () => {
+  const { events } = await buildPr({ github: [{ reviewBotScore: null, reviewBotPending: true }, { reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.deepEqual(events().slice(-3), ['pr waiting on review bot', 'pr waiting on owner', 'pr closed'])
+})
+
+test('a review bot that never reviews the head hands the PR to the owner after a bounded wait', async () => {
+  const { events, did } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 2 }, ...Array(MAX_BOT_WAIT_POLLS + 1).fill(BOT_PENDING), { state: 'closed' }] })
+  assert.equal(did.waits, 1 + MAX_BOT_WAIT_POLLS + 1)
+  assert.deepEqual(events().slice(-3), ['pr waiting on review bot', 'pr waiting on owner', 'pr closed'])
+})
+
+test('a push the review bot was not asked about goes straight to the owner', async () => {
+  // Auto-merge off and a good score: the factory does not re-request, so no bot review is coming for this head.
+  const { events } = await buildPr({ github: [{ items: [BOT_THREAD], reviewBotScore: 5 }, { ...BOT_PENDING, reviewBotScore: 5 }, { state: 'closed' }] })
+  assert.deepEqual(events().slice(-2), ['pr waiting on owner', 'pr closed'])
+})
+
+test('once bot rounds are used up the PR does not wait for the review bot', async () => {
+  const bots = { items: [BOT_THREAD], reviewBotScore: 2 }
+  const { events } = await buildPr({ github: [bots, { ...bots, items: [{ ...BOT_THREAD, id: 'T3' }] }, { ...bots, items: [{ ...BOT_THREAD, id: 'T4' }] }, BOT_PENDING, { state: 'closed' }] })
+  assert.deepEqual(events().slice(-2), ['pr waiting on owner', 'pr closed'])
 })
 
 test('an approved PR is merged only at the head that was observed', async () => {
