@@ -21,8 +21,11 @@ set. Either way the watcher logs why once and builds as usual. Builds and their 
 
 ## POST /v1/factory/sync
 
-Request headers: `Authorization: Bearer <FACTORY_REPORT_TOKEN>` and `Content-Type: application/json`. The body is the
-sync body below. The server should accept up to 5 MB: the factory stops adding history at 4 MiB of events and
+Request headers: `Authorization: Bearer <FACTORY_REPORT_TOKEN>`, `Content-Type: application/json` and
+`Content-Encoding: gzip`. The body is the sync body below, gzipped: Render's edge firewall answers 403 to a plain JSON
+body that looks like a shell command, which a build's write-up can when it quotes one, and it does not read gzipped
+bytes. The server inflates it before parsing (Express's `express.json()` does so by default). The server should
+accept up to 5 MB once inflated: the factory stops adding history at 4 MiB of events and
 reports, which leaves room for the catalog and snapshot.
 
 Answer `204` with no body, and only once everything in the push is stored:

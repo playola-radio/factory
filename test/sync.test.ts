@@ -3,13 +3,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import http from 'node:http'
 import test from 'node:test'
+import { gunzipSync } from 'node:zlib'
 
 import { CATALOG } from '../lib/snapshot.ts'
 import type { WatchedRepo } from '../lib/snapshot.ts'
 import { diskStore, legacyRunId } from '../lib/store.ts'
 import type { Claim, FactoryEvent, PrReport, PrScore, Store } from '../lib/store.ts'
-import { previewBody, realSyncEffects, syncLoop, watchedRepos } from '../lib/sync.ts'
+import { postReport, previewBody, realSyncEffects, syncLoop, watchedRepos } from '../lib/sync.ts'
 import type { SyncEffects } from '../lib/sync.ts'
 import type { PlannedPr } from '../lib/types.ts'
 import type { Requirement } from '../lib/requirements.ts'
@@ -495,4 +497,31 @@ test('two clones of one repo are checked once, on the first one\'s base', () => 
   })
   const watched = watchedRepos([{ path: clones[0], base: 'main' }, { path: clones[1], base: 'develop' }], () => {})
   assert.deepEqual(watched, [{ repo: 'OWNER/app', base: 'main' }])
+})
+
+test('postReport sends the body gzipped, so an edge firewall that reads JSON cannot block a write-up quoting a command', async () => {
+  const body = JSON.stringify({ events: [], artifacts: [{ id: 'a', problems: ['run `python -m perf.reap` once'] }] })
+  let seen: { headers: http.IncomingHttpHeaders; raw: Buffer } | null = null
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
+    request.on('end', () => {
+      seen = { headers: request.headers, raw: Buffer.concat(chunks) }
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"requests":[]}')
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const { port } = server.address() as { port: number }
+    const answer = await postReport(`http://127.0.0.1:${port}/v1/factory/sync`, 'secret', body)
+    assert.deepEqual(answer, { status: 200, reply: { requests: [] } })
+    const request = seen as unknown as { headers: http.IncomingHttpHeaders; raw: Buffer }
+    assert.equal(request.headers['content-encoding'], 'gzip')
+    assert.equal(request.headers['content-type'], 'application/json')
+    assert.equal(request.headers.authorization, 'Bearer secret')
+    assert.ok(!request.raw.includes('python -m'), 'the command is not readable on the wire')
+    assert.equal(gunzipSync(request.raw).toString('utf8'), body)
+  } finally {
+    server.close()
+  }
 })
