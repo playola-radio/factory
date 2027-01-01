@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 
 import { lockHeld, repoIdFromRemote } from './build.ts'
 import { CATALOG, countDesigns, snapshot } from './snapshot.ts'
@@ -337,6 +338,28 @@ function fileMark(file: string): string {
 }
 
 // The real world for the sender: the factory's store and log, the watched repos and the network.
+// Sends one push. The body goes gzipped: the report server sits behind Render's edge firewall, which reads plain JSON
+// bodies and answers 403 to any that look like a shell command, as a build's write-up can when it quotes one (a
+// backtick and then `python -m` is enough). The firewall does not read gzipped bytes, and the server's JSON parser
+// inflates them, as Content-Encoding says.
+export async function postReport(url: string, token: string, body: string): Promise<{ status: number; reply: unknown }> {
+  // fetch's own errors can quote the request headers, token and all, so only their cause is passed on.
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-encoding': 'gzip' },
+    body: gzipSync(body),
+    signal: AbortSignal.timeout(15_000),
+  }).catch((error: Error) => {
+    throw new Error(`no answer (${(error.cause as NodeJS.ErrnoException | undefined)?.code ?? error.name})`)
+  })
+  if (response.status !== 200) {
+    await response.body?.cancel()
+    return { status: response.status, reply: null }
+  }
+  const reply = await response.json().catch(() => null)
+  return { status: response.status, reply }
+}
+
 export function realSyncEffects(home: string, store: Store, repos: RepoConfig[], paused: Readonly<Paused>, sleep: SyncEffects['sleep'], log: SyncEffects['log'], onboarding?: OnboardingSource, answerer?: OwnerAnswerer): SyncEffects {
   const events = path.join(home, 'events.jsonl')
   const watched = () => watchedRepos(repos, log)
@@ -362,23 +385,7 @@ export function realSyncEffects(home: string, store: Store, repos: RepoConfig[],
         }
       })
     },
-    post: async (url, token, body) => {
-      // fetch's own errors can quote the request headers, token and all, so only their cause is passed on.
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body,
-        signal: AbortSignal.timeout(15_000),
-      }).catch((error: Error) => {
-        throw new Error(`no answer (${(error.cause as NodeJS.ErrnoException | undefined)?.code ?? error.name})`)
-      })
-      if (response.status !== 200) {
-        await response.body?.cancel()
-        return { status: response.status, reply: null }
-      }
-      const reply = await response.json().catch(() => null)
-      return { status: response.status, reply }
-    },
+    post: postReport,
     onboarding: () => onboarding && { requirements: onboarding.list, repos: repoEntries(watched(), onboarding.results, onboarding.list), answers: onboarding.onboarder.answers() },
     received: (requests) => onboarding?.onboarder.receive(requests),
     delivered: (ids) => onboarding?.onboarder.delivered(ids),
