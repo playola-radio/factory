@@ -81,6 +81,12 @@ test('a PR waiting for the review bot to review its latest push reads Waiting fo
   assert.deepEqual([build.status, build.currentStage, build.reason], ['waiting_for_greptile', 3, 'Waiting for Greptile to review the latest push.'])
 })
 
+test("a review bot whose check stalls for over an hour shows no progress, not Waiting for Greptile forever", () => {
+  const events = [event('review round', '2026-11-21T17:20:00.000Z', 2), event('pr waiting on review bot', '2026-11-21T17:22:00.000Z', 2)]
+  const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds
+  assert.deepEqual([build.status, build.currentStage], ['no_progress', 3])
+})
+
 test('a PR the bot starts reviewing again no longer needs the owner', () => {
   const events = [event('pr waiting on owner', '2026-11-21T18:34:00.000Z', 2), event('review started', '2026-11-21T18:35:00.000Z', 2)]
   const [build] = snapshot([watched({}, { 1: MERGED_1, 2: OPEN_2 })], events, NOW).builds

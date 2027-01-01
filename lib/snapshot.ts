@@ -119,11 +119,13 @@ function inFlight(repo: WatchedRepo, claim: Claim, events: LoggedEvent[], now: D
       ? ['stopped', `factory build exited ${exitCode}; it tries again in ${COOLDOWN_MS / 60_000} min. ${report?.review?.problems[0] ?? report?.gate?.problems[0] ?? report?.problems[0] ?? ''}`]
       : latest?.type === 'pr waiting on owner'
         ? ['needs_you', 'Reviews answered. Ready for you to merge.']
-        : latest?.type === 'pr waiting on review bot'
-        ? ['waiting_for_greptile', 'Waiting for Greptile to review the latest push.']
         : quietFor >= QUIET_MS && !working
           ? ['no_progress', `${DOING[stage]}. Nothing new for ${hoursAndMinutes(quietFor)}.`]
-          : ['running', `${DOING[stage]}.`]
+          : // Below no_progress: the bot's own check running makes the loop wait on pending checks, past the bounded
+            // bot wait, so a stalled check must still read as no progress rather than waiting forever.
+            latest?.type === 'pr waiting on review bot'
+            ? ['waiting_for_greptile', 'Waiting for Greptile to review the latest push.']
+            : ['running', `${DOING[stage]}.`]
   return {
     runId: claim.runId,
     repo: claim.repo,
