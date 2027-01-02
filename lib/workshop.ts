@@ -1,16 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { DEFAULT_MODEL, runAgent } from './agents.ts'
 import { removeWorktree, scratchDir } from './cleanup.ts'
 import { readDesign } from './design.ts'
-import { reasonsNotBuildable } from './readiness.ts'
+import { readApprovedPlan, reasonsNotBuildable } from './readiness.ts'
 import { evidenceDir, evidenceNote, evidenceStampOf, publishEvidenceFiles } from './evidence.ts'
 import type { RepoConfig, RiskFactor } from './repoConfig.ts'
 import { effectiveRiskFactors } from './risk.ts'
 import type { GithubActor } from './settings.ts'
 import type { FixWave, Implementation, PublishedEvidence, PullRequest, ReviewWave } from './store.ts'
+import type { PlannedPr } from './types.ts'
 
 export interface BreakFinding {
   severity: 'P0' | 'P1' | 'P2' | 'P3'
@@ -126,11 +128,25 @@ export interface Workshop {
   wait(): Promise<void>
 }
 
+// The problem a branch has once its design folder or finished plan changed. Every run checks the plan before it does
+// anything, so no run can get past it, and the PR asks the owner at once (see ownerQuestion).
+export const PLAN_CHANGED = 'The design folder or its plan was changed.'
+
 export function planIsIntact(worktree: string, design: string): boolean {
+  return planDrift(worktree, design).length === 0
+}
+
+// Why the worktree's design and finished plan are not the ones a build can go on with, or [] when they are: the plan
+// must still be finished for the design beside it and, given the build's PRs, list exactly those PRs.
+export function planDrift(worktree: string, design: string, prs?: PlannedPr[]): string[] {
   try {
-    return reasonsNotBuildable(worktree, readDesign(worktree, design.slice(0, 3))).length === 0
-  } catch {
-    return false
+    const current = readDesign(worktree, design.slice(0, 3))
+    const reasons = reasonsNotBuildable(worktree, current)
+    if (reasons.length > 0) return reasons
+    if (prs && !isDeepStrictEqual(readApprovedPlan(worktree, current).prs, prs)) return ['Its PRs differ from the ones this build started from.']
+    return []
+  } catch (error) {
+    return [(error as Error).message]
   }
 }
 
@@ -141,7 +157,7 @@ export function branchProblems(workshop: Workshop, worktree: string, base: strin
     ...(commits.length === 0 ? ['No commits were made.'] : []),
     ...(commits.some((message) => /co-authored-by/i.test(message)) ? ['A commit message has a Co-Authored-By line.'] : []),
     ...(uncommitted.length > 0 ? [`Uncommitted changes: ${uncommitted.join(', ')}`] : []),
-    ...(planIsIntact(worktree, design) ? [] : ['The design folder or its plan was changed.']),
+    ...(planIsIntact(worktree, design) ? [] : [PLAN_CHANGED]),
   ]
 }
 

@@ -116,6 +116,7 @@ The factory also stops and asks you when another run on its own cannot get furth
 
 - the review gate is stuck after its rounds with a `P0`/`P1` finding still open, or its fix pass stopped (a failing check, a finding left unsettled). Answer with how to go on: ship it as is (the open findings are accepted), a different approach to take, or what to focus on. The gate then runs again: the stopped round's findings are fixed or declined with your answer in hand, then the gate gets its full rounds again.
 - implementing the PR failed three times. Answer with what to change.
+- the design folder or finished plan on the PR's branch no longer matches the plan the build started from (for example, an implementer edited `Design.md` because an answer asked it to). Every run checks the plan first, so none can get past it. Undo the change on that branch, or abandon the build and start again from a finished new plan, then answer saying what was done.
 
 The factory stops retrying that PR, `factory build` exits 3, and the report server shows the build as `needs_you` with what is needed.
 At each such stop a read-only Claude run writes you a briefing: what the PR does, why it stopped, each open problem with an example, what was tried, the options with an answer to send for each, and a recommendation. Marge shows it beside the answer box, followed by every detail the factory recorded (`ownerBlocker.question` in the snapshot). If the briefing cannot be written, you get the raw details alone, and it is tried again at the next check.

@@ -979,18 +979,47 @@ test("the answers read through the PR's worktree reach the first prompt and are 
   assert.equal(world.store.prReport('owner/app', 1)?.answersHash, answersHash('use port 9000'))
 })
 
-test('an implementer that makes no commits or edits the design needs attention', async () => {
-  const { report } = await buildPr({
-    commits: [],
-    whileImplementing: (worktree) => fs.appendFileSync(path.join(worktree, 'factory', 'ready', '001-first', 'Design.md'), 'changed\n'),
-  })
-  assert.deepEqual(report.state === 'needs attention' && report.problems, ['No commits were made.', 'The design folder or its plan was changed.'])
+test('an implementer that makes no commits needs attention', async () => {
+  const { report } = await buildPr({ commits: [] })
+  assert.deepEqual(report.state === 'needs attention' && report.problems, ['No commits were made.'])
+})
+
+const editDesign = (worktree: string) => fs.appendFileSync(path.join(worktree, 'factory', 'ready', '001-first', 'Design.md'), 'changed\n')
+
+test('an implementer that edits the design asks the owner at once, naming the branch, since no run can get past it', async () => {
+  const { report, build, prompts, world } = await buildPr({ whileImplementing: editDesign })
+  assert.equal(report.state, 'stopped')
+  assert.equal(waitsOnOwner(report), true)
+  assert.match(report.state === 'stopped' ? report.reason : '', /finished plan on factory\/001-first\/pr-1 no longer matches the plan this build started from.*answer on marge/)
+  assert.deepEqual(world.store.prReport('owner/app', 1)?.problems, ['The design folder or its plan was changed.'])
+  assert.equal(waitsOnOwner(await build()), true)
+  assert.equal(prompts.length, 1)
+})
+
+test("a PR under way whose branch's plan changed asks the owner about that branch instead of blaming the base", async () => {
+  const { build, prompts, world, workshop, repo, briefPrompts } = await buildPr({ result: BLOCKED })
+  editDesign(repo)
+  const next = await build()
+  assert.equal(waitsOnOwner(next), true)
+  const reason = next.state === 'stopped' ? next.reason : ''
+  assert.match(reason, /on factory\/001-first\/pr-1 no longer matches/)
+  assert.doesNotMatch(reason, /feature\/x does not hold/)
+  const saved = world.store.prReport('owner/app', 1)
+  assert.match(saved?.problems[0] ?? '', /^The design folder or its plan was changed\. The design files changed after the plan was finished/)
+  assert.equal(saved?.ownerBrief, '## What this PR does\n\nThe thing.')
+  assert.equal(briefPrompts.length, 1)
+  // Unchanged answers hold it without another implementer run; a new answer checks the plan again.
+  assert.equal(waitsOnOwner(await build()), true)
+  workshop.ownerAnswers = (_design, worktree) => (worktree === repo ? 'Reverted the design edit.' : null)
+  assert.equal(waitsOnOwner(await build()), true)
+  assert.equal(prompts.length, 1)
+  assert.equal(world.store.prReport('owner/app', 1)?.answersHash, answersHash('Reverted the design edit.'))
 })
 
 test('a base branch that does not hold the finished plan stops before any work', async () => {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-empty-'))
   fs.mkdirSync(path.join(empty, 'factory', 'ready'), { recursive: true })
-  await assert.rejects(buildPr({ worktree: empty }), /does not hold the finished plan for 001-first/)
+  await assert.rejects(buildPr({ worktree: empty }), /feature\/x does not hold the finished plan for 001-first/)
 })
 
 const P1: BreakFinding = { severity: 'P1', where: 'App.swift:10', problem: 'crashes on an empty list' }
