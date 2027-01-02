@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import { branchPrefix, ensureDiskSpace } from './build.ts'
 import type { World } from './build.ts'
@@ -7,10 +6,9 @@ import { readDesign } from './design.ts'
 import { runGate } from './gate.ts'
 import { watchPr } from './review.ts'
 import { designValues, ownerAnswersValue, renderPrompt } from './prompts.ts'
-import { readApprovedPlan } from './readiness.ts'
 import type { Claim, GateFinding, GateReport, Implementation, PrReport, PullRequest } from './store.ts'
 import type { PlannedPr } from './types.ts'
-import { branchProblems, planIsIntact } from './workshop.ts'
+import { branchProblems, PLAN_CHANGED, planDrift } from './workshop.ts'
 import type { Workshop } from './workshop.ts'
 
 export type PrBuildReport =
@@ -170,8 +168,17 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
   const worktree = workshop.prepareWorktree(claim.base, branch)
   const merge = previous ? workshop.mergeBase(worktree, claim.base) : null
   const number = claim.design.slice(0, 3)
-  if (!planIsIntact(worktree, claim.design) || !isDeepStrictEqual(readApprovedPlan(worktree, readDesign(worktree, number)).prs, prs)) {
-    throw new Error(`${claim.base} does not hold the finished plan for ${claim.design} that this checkout has. Merge the design there, or abandon and build with the right --base.`)
+  const stale = planDrift(worktree, claim.design, prs)
+  if (stale.length > 0) {
+    // A new branch is cut from the base, so it is the base that lacks the plan.
+    if (!previous) throw new Error(`${claim.base} does not hold the finished plan for ${claim.design} that this checkout has (${stale.join(' ')}). Merge the design there, or abandon and build with the right --base.`)
+    // A PR already under way reuses its branch, and the watcher has already checked the base's plan against the claim,
+    // so the change is on the PR's branch. Every run checks this first, so another run cannot get past it: ask the owner.
+    const { ownerBrief: _, ...rest } = previous
+    const drifted: PrReport = { ...rest, state: 'needs attention', attempts, answersHash: answersHash(workshop.ownerAnswers(claim.design, worktree)), problems: [`${PLAN_CHANGED} ${stale.join(' ')}`] }
+    world.store.savePrReport(claim.repo, drifted)
+    world.store.record({ repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number, at: world.now(), type: 'pr needs attention' }, drifted)
+    return askOwner(drifted, ownerQuestion(drifted) ?? PLAN_CHANGED)
   }
 
   const event = { repo: claim.repo, design: claim.design, runId: claim.runId, pr: pr.number }
@@ -221,6 +228,9 @@ export async function buildNextPr(prs: PlannedPr[], claim: Claim, world: World, 
 // design's Answers.md on the PR's branch) is the reply to any of them.
 export function ownerQuestion(report: PrReport): string | null {
   if (report.state === 'needs attention') {
+    if (report.problems.some((problem) => problem.startsWith(PLAN_CHANGED))) {
+      return `The design folder or finished plan on ${report.branch} no longer matches the plan this build started from, and every run checks that first, so another run cannot get past it. Undo that change on ${report.branch}, or abandon the build and start again from a finished new plan; then answer on marge saying what was done.`
+    }
     const blocker = ownerBlocker(report)
     if (blocker) return `Once it is handled, answer on marge saying what was done (or commit the design's Answers.md in the factory's worktree for ${report.branch}): ${blocker}`
     if (report.attempts < MAX_ATTEMPTS) return null
